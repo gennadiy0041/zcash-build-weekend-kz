@@ -1,0 +1,32 @@
+# dependencies / builds
+node_modules/
+dist/
+build/
+.vite/
+coverage/
+target/
+__pycache__/
+*.pyc
+.venv/
+
+# secrets — NEVER commit
+.env
+.env.*
+!.env.example
+*.age
+identity*.txt
+keys.toml
+*seed*
+*mnemonic*
+wallet-testnet/
+wallet/
+*.sqlite
+*.sqlite3
+*.db
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
