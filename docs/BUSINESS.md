@@ -127,9 +127,9 @@ Development, sales, legal work, taxes and the cost of converting ZEC into dollar
 | The ZEC price moves | A paid round has at most 101 records. Prices are set in dollars and converted when an order is created. | Orders do not expire, so an old quote can be paid after ZEC falls. If no exchange answers and no earlier rate is known, the server uses a fixed $680 per ZEC. Revenue also stays in ZEC until we convert it. |
 | AI reviews cost more than planned | Payment first, 24,000 characters in, 9,000 tokens out, $0.25 per call by default, three attempts a day per order. | An answer that we cannot read still costs us, up to $0.75 a day per order. It happened once in our first three calls. |
 | The server is broken into | The server works with viewing keys for billing and round addresses. With the spending seed offline, a thief could spend only the relay wallet and the prepaid AI credit. | The operator has to move that seed offline after setup. The code asks for this but does not enforce it. |
-| Storage grows | 10 MB per sealed package. While a round is open, every sealed version is kept, which can reach about 1 GB for a paid round. After closing, only the valid bid of each supplier is kept, so at most 11 packages or about 110 MB. | Closed rounds have no deletion date. |
+| Storage grows | 10 MB per sealed package. While a round is open, every sealed version is kept, which can reach about 1 GB for a paid round. After closing, replaced and late versions are deleted, which leaves at most 11 packages or about 110 MB. | Closed rounds have no deletion date. |
 
-A new installation has 128 round addresses, and an address is never used for two rounds. It can therefore host 128 rounds in total, free and paid together. This limits losses, because the records of 128 free rounds cost at most $543 at $684 per ZEC, but it also limits sales: at ten paid rounds a month, the addresses would last about a year. There is no tool yet to add more.
+A new installation has 128 round addresses, and an address is never used for two rounds. It can therefore host 128 rounds in total, free and paid together. This limits losses, because the records of 128 free rounds cost at most $543 at $684 per ZEC, but it also limits sales: at ten paid rounds a month, the addresses would last about a year. The operator can add more with one command.
 
 ## 7. What is not proven yet
 

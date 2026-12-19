@@ -2,7 +2,7 @@
 
 **Private bids. Verifiable deadlines.**
 
-Qalyp Proof runs sealed competitive bidding for teams that buy work from outside suppliers. The buyer seals the requirements and every supplier seals an offer. The seals are recorded in shielded Zcash transactions before the deadline. Afterwards anybody who holds a receipt can check that a document did not change and that a bid was on time, without having to trust the buyer, the supplier or us.
+Qalyp Proof runs sealed competitive bidding for teams that buy work from outside suppliers. The buyer seals the requirements and every supplier seals an offer. The seals are recorded in shielded Zcash transactions before the deadline. Afterwards anybody who holds a receipt can check on the chain that a document did not change and that a bid was on time. Nobody has to take the word of the buyer, the supplier or us for it.
 
 ![The start page. One changed character, $19,000 instead of $15,000, gives a completely different seal.](docs/images/start-page.png)
 
@@ -82,7 +82,7 @@ Everything above, end to end, on testnet. Also:
 * Replaced, late, missing, conflicting and forged records are recognised. [docs/SECURITY.md](docs/SECURITY.md#attacks-with-a-regression-test) lists the attacks that we tried, each with a test.
 * Proposals are released automatically after closing, or the supplier keeps them and opens them in person.
 * Records are paid by our relay, or from any wallet with a payment link.
-* Reports can be exported as PDF and JSON, for one bid or for a whole round.
+* Results can be exported as PDF and JSON, and a whole round as one PDF report.
 * Rounds can be paid in shielded ZEC, and an optional AI review finds unclear terms before sealing.
 * After a restart or the loss of the database, receipts still verify from the chain.
 
@@ -90,7 +90,7 @@ Everything above, end to end, on testnet. Also:
 
 ### Why Zcash and not a database?
 
-A database proves what its owner says. The owner can change an entry, or the clock. A public chain such as Bitcoin or Ethereum fixes that, but it shows competitors who bids, how often and when. A shielded memo is an independent, dated record that only the participants of the round can read.
+A database proves what its owner says. The owner can change an entry, or the clock. A public chain such as Bitcoin or Ethereum fixes that, but it shows competitors who bids, how often and when. A shielded memo is an independent, dated record that outsiders cannot read.
 
 ### How is Zcash used?
 
@@ -110,11 +110,11 @@ A database proves what its owner says. The owner can change an entry, or the clo
 
 | Guaranteed by Zcash | Enforced by our software | Depends on somebody else | Experimental |
 | --- | --- | --- | --- |
-| A mined record cannot be edited or removed without redoing the work after it. Memo, amount and receiver are encrypted. A block time is later than the median of the 11 blocks before it. A viewing key cannot spend | The format and signature of records, the rule that the latest on-time bid counts, recognition of changes, release of proposals after closing | The light wallet server reports blocks. Miners write the times. The operator keeps encrypted proposals until closing, unless the supplier keeps them. The AI provider reads the text that a buyer approved for a review | Our implementation of delivery proofs. It is tested with official vectors and real transactions, but not audited |
+| A mined record cannot be edited or removed without redoing the work after it. Memo, amount and receiver are encrypted. A block time is later than the median of the 11 blocks before it. A viewing key cannot spend | The format and signature of records, the rule that the newest on-time version of a bid counts, recognition of changes, release of proposals after closing | The light wallet server reports blocks. Miners write the times. The operator keeps encrypted proposals until closing, unless the supplier keeps them. The AI provider reads the text that a buyer approved for a review | Our implementation of delivery proofs. It is tested with official vectors and real transactions, but not audited |
 
 ### What remains private, and who can access it?
 
-Titles, names, file names, prices and documents are encrypted in the browser and never reach the server in readable form. An automated test searches all traffic, the database and the memos for them. An outsider sees only that some shielded transaction happened. The buyer sees during the round that a bid arrived, but not its contents. Suppliers do not see each other until the round has closed, and then only the number, the times and the public keys. [docs/SECURITY.md](docs/SECURITY.md) lists every observer, the metadata that leaks and the weaknesses that we know.
+Titles, names, file names, prices and documents are encrypted in the browser and never reach the server in readable form. The only exception is the text that a buyer pastes into an AI review. An automated test searches all traffic, the database and the memos for them. An outsider sees only that some shielded transaction happened. The buyer sees during the round that a bid arrived, but not its contents. Suppliers do not see each other until the round has closed, and then only the number, the times and the public keys. [docs/SECURITY.md](docs/SECURITY.md) lists every observer, the metadata that leaks and the weaknesses that we know.
 
 ## 4. Installation
 
@@ -169,8 +169,9 @@ Every setting is optional. Copy [`.env.example`](.env.example) to `.env` to chan
 | `npm run dev` | Development mode with reload, on port 5173 |
 | `npm run setup` | Creates keys. Existing ones stay as they are |
 | `npm run verify -- <receipt> <files>` | Checks files against Zcash without our server. `--records`, `--pdf`, `--json` |
-| `npm run wallet -- <name> <command>` | A small testnet wallet for trying payments |
+| `npm run wallet -- <name> <command>` | A small testnet wallet: `create`, `status`, `pay "<link>"` |
 | `npm test`, `npm run test:live`, `npm run typecheck` | See below |
+| `npm run format` | Formats the code with Prettier |
 
 With Docker: `docker build -t qalyp-proof .` and `docker run -p 8787:8787 -v qalyp:/data qalyp-proof`.
 
@@ -180,7 +181,7 @@ With Docker: `docker build -t qalyp-proof .` and `docker run -p 8787:8787 -v qal
 
 | Command | What it checks | Expected result |
 | --- | --- | --- |
-| `npm test` | About 200 tests without network: protocol, encryption, complete rounds over HTTP with a controllable clock, restarts, payments, attacks, the published sample round | All pass in about 10 seconds |
+| `npm test` | About 240 tests without network: protocol, encryption, complete rounds over HTTP with a controllable clock, restarts, payments, attacks, the published sample round | All pass in about 10 seconds |
 | `npm run test:live` | Reads the sample round from the real testnet with its audit key and with delivery proofs. Spends nothing | 3 tests pass in less than a minute |
 | `npm run typecheck` | TypeScript in strict mode | No output |
 
@@ -198,9 +199,9 @@ Open **Demonstration** and try each trick. Every result compares a file with a r
 | Invent a record | No record on Zcash |
 | Use a file of your own | Changed after sealing |
 
-### By hand, a complete round of your own (about 12 minutes)
+### By hand, a complete round of your own (about 15 minutes)
 
-1. Fund the relay wallet as described above, or use your own testnet wallet with the payment links.
+1. Fund the relay wallet as described above. Without it, choose "I send it from my own wallet" in the steps below and pay the links from any testnet wallet, for example with `npm run wallet -- <name> pay "<link>"`.
 2. **Rounds → Open a round.** Add `demo/documents/original/requirements.pdf`, choose "In 10 minutes" and seal. After about a minute the record is in a block.
 3. **Invite a supplier** and open the link in a second browser or a private window. Accept, add `demo/documents/original/proposal.pdf` and seal. Save the receipt.
 4. Wait for the deadline. The state changes to "Closing", and about three minutes later the chain closes the round.
@@ -210,16 +211,16 @@ Open **Demonstration** and try each trick. Every result compares a file with a r
 
 ### Records of the sample round on testnet
 
-Deadline: 19 December 2026, 10:44:00 UTC. The chain closed the round at block 4,762,132.
+Deadline: 19 December 2026, 14:45:00 UTC. The chain closed the round at block 4,762,731.
 
 | Record | Block | Transaction | Result |
 | --- | --- | --- | --- |
-| Requirements of the buyer | 4,762,022 | [`ee35556d6891dbc09e99bde761e8ac01ff67a35300a5801f46c59fc69821ca57`](https://testnet.zecblock.com/tx/ee35556d6891dbc09e99bde761e8ac01ff67a35300a5801f46c59fc69821ca57) | Sealed 40 minutes before the deadline |
-| Quote of $15,000 | 4,762,031 | [`6d11f18fdb66260741db40857ff596af4a1e90206145bcc6a9c384598e194b1e`](https://testnet.zecblock.com/tx/6d11f18fdb66260741db40857ff596af4a1e90206145bcc6a9c384598e194b1e) | On time |
-| Second supplier, first version | 4,762,040 | [`5071996ef9a75fa06ae4856458bcce0db8b8babce03c4285266bcff61591707f`](https://testnet.zecblock.com/tx/5071996ef9a75fa06ae4856458bcce0db8b8babce03c4285266bcff61591707f) | Replaced |
-| Third supplier | 4,762,055 | [`5c1a51c58a18e533d58b800a7a08d9872950af13d41b44c15f2c98b70a99accd`](https://testnet.zecblock.com/tx/5c1a51c58a18e533d58b800a7a08d9872950af13d41b44c15f2c98b70a99accd) | On time |
-| Second supplier, final version | 4,762,072 | [`a1c2d1c2589290f07506f1fe4e768e5499e1109a0e54459cc3982340c9f88255`](https://testnet.zecblock.com/tx/a1c2d1c2589290f07506f1fe4e768e5499e1109a0e54459cc3982340c9f88255) | On time, this one counts |
-| Fourth supplier | 4,762,454 | [`439ef54bec4425c7f53a94c0ce6da00e103b1c0c3cf3ea97c840fe2f466be622`](https://testnet.zecblock.com/tx/439ef54bec4425c7f53a94c0ce6da00e103b1c0c3cf3ea97c840fe2f466be622) | 2 h 10 min late |
+| Requirements of the buyer | 4,762,673 | [`b6c7cab77db31bfaf4dde3c1c39fbcfb10613394388d54dc16bdcc51c3f33c88`](https://testnet.zecblock.com/tx/b6c7cab77db31bfaf4dde3c1c39fbcfb10613394388d54dc16bdcc51c3f33c88) | Sealed 22 min 7 s before the deadline |
+| Quote of $15,000 | 4,762,678 | [`bd42efeeb3068de358ea5c5eda2ca153a1e1cd919e30581a0efc88cb0bc49958`](https://testnet.zecblock.com/tx/bd42efeeb3068de358ea5c5eda2ca153a1e1cd919e30581a0efc88cb0bc49958) | On time |
+| Second supplier, version 1 | 4,762,684 | [`624c057457e95473b18936d0fa075b7153a8d55a0c9f2cdc7d980a164198430f`](https://testnet.zecblock.com/tx/624c057457e95473b18936d0fa075b7153a8d55a0c9f2cdc7d980a164198430f) | Replaced by version 2 |
+| Third supplier | 4,762,694 | [`0f1247ff647aeeb44f31841f03a1548de22de0bae7fc58929db2082376210fa4`](https://testnet.zecblock.com/tx/0f1247ff647aeeb44f31841f03a1548de22de0bae7fc58929db2082376210fa4) | On time |
+| Second supplier, version 2 | 4,762,703 | [`256007bd8e242bd7341e1b1b7ec6529c396f662aa10a499a2f604a2ca6ae3998`](https://testnet.zecblock.com/tx/256007bd8e242bd7341e1b1b7ec6529c396f662aa10a499a2f604a2ca6ae3998) | On time, this one counts |
+| Fourth supplier | 4,762,739 | [`98a1b19557ba0b390fa5894ced37299c895a898d81454947e02205119930681e`](https://testnet.zecblock.com/tx/98a1b19557ba0b390fa5894ced37299c895a898d81454947e02205119930681e) | 7 min 22 s late |
 
 An explorer shows that these transactions exist, but not what is in them. The memos open with the public audit key of the round. [demo/README.md](demo/README.md#check-it-with-a-wallet-that-is-not-ours) shows how to read the same six records with zcash-devtool, a wallet that contains no code of ours.
 
@@ -230,7 +231,7 @@ An explorer shows that these transactions exist, but not what is in them. The me
 * **Not a full procurement suite.** No scoring, no questions and answers, no award letters.
 * **Keys live in the browser.** A buyer who loses the browser data and has no key file cannot open proposals any more.
 * **Automatic release needs trust in the operator** not to hand an encrypted proposal to the buyer early. Suppliers can keep the proposal and open it themselves instead.
-* **128 rounds for each installation**, because each round uses an account that the setup prepares.
+* **Rounds are prepared in advance.** Each one uses up an account with its own viewing key. The setup makes 128, and `npm run setup -- --rounds 512` adds more.
 * **Planned and not built:** packs of rounds, team plan with roles and API, mainnet.
 * **Nothing is simulated in the product.** A controllable chain exists only in `tests/support` for automated tests. Prices on testnet are a tenth of the list price.
 

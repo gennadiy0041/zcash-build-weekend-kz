@@ -40,7 +40,7 @@ flowchart LR
 | [`src/cli`](../src/cli) | Setup, test wallet, independent verifier | `server/chain`, `client`, `protocol` |
 | [`demo`](../demo) | The public sample round with its documents, and the scripts that made them | `client`, `server/chain` |
 
-The same `protocol` and `client` code runs in the browser, on the command line and in the tests. A result on the website and a result of `npm run verify` therefore cannot differ in their logic.
+The same `protocol` and `client` code runs in the browser, on the command line and in the tests. A result on the website and a result of `npm run verify` therefore follow the same rules. They can differ in what they read: a server that does not follow the round opens only the records for which the receipt has delivery proofs. The result then says "Sealed on time" and not "Verified", because a newer version would stay unseen.
 
 ## A round, step by step
 
@@ -74,15 +74,17 @@ sequenceDiagram
 
 **No trust in our own database.** Every fact about a record comes from the chain. The table with received payments is a cache that is deleted at each start and filled again from Zcash. A test restarts the server with an empty cache and expects the same verdicts.
 
-**One ZIP 32 account per round.** It gives every round an address of its own and a viewing key that shows this round only. Suppliers cannot hide additional versions, because every record of the round arrives in the same inbox. The price is a limit: an installation prepares 128 accounts.
+**One ZIP 32 account per round.** It gives every round an address of its own and a viewing key that shows this round only. Suppliers cannot hide additional versions, because every record of the round arrives in the same inbox. The price is a limit: the setup prepares 128 accounts, and `npm run setup -- --rounds 512` adds more.
 
-**Viewing keys on the server, spending keys outside.** `npm run setup` derives all accounts from a seed in `offline/registry-seed.json`. The server never reads this file, so it can be moved away. A thief on the server could spend the small relay wallet and nothing else.
+**Viewing keys on the server, spending keys outside.** `npm run setup` derives all accounts from a seed in `offline/registry-seed.json`. The server never reads this file, so it can be moved away. A thief on the server could spend the small relay wallet and the prepaid AI credit, and nothing else.
 
-**A record is sent until it is too late, not a fixed number of times.** When a payment fails, the relay waits 10 seconds, then 20, 40 and so on up to 5 minutes, and repeats it until the deadline of the round. Each record has an idempotency key, and a transaction that was sent is recognised on the chain, so a restart does not pay twice. Meanwhile the page offers a payment link for any other wallet.
+**A record is sent until it is too late, not a fixed number of times.** When a payment fails, the relay waits 10 seconds, then 20, 40 and so on up to 5 minutes, and repeats it until the deadline of the round. Each record has an idempotency key, and a transaction that was sent is recognised on the chain. A crash in the wrong second can still cause a second payment. The record then counts once. Meanwhile the page offers a payment link for any other wallet. A version that was replaced before it was sent is dropped from the queue.
+
+**A missing record means something only after a complete reading.** After a restart, or when the light wallet server is behind, the server does not know yet what has arrived. Until it has read the round up to its closing block, the pages say so, verifications get no answer, and nothing is deleted.
 
 **The chain closes the round, not our clock.** The server keeps proposals locked until the median time of the last 11 blocks reaches the deadline ([`clock.ts`](../src/server/chain/clock.ts)). After that, consensus rules out any further on-time block.
 
-**Polling instead of events.** The monitor reads new blocks every 8 seconds and the pages ask every 6 seconds. With blocks every 25 seconds on testnet this is fast enough, and it survives restarts and lost connections without extra code.
+**Polling instead of events.** The monitor reads new blocks every 8 seconds and the pages ask every 6 seconds. With blocks every 25 seconds on testnet this is fast enough, and the same loop repairs everything after a restart or a lost connection. The server even starts without a connection: the pages and the saved sample round work, and the rest follows when the light wallet server answers.
 
 **SQLite from the Node.js standard library.** `node:sqlite` needs no native build step. One file also makes backups simple.
 
@@ -95,7 +97,8 @@ sequenceDiagram
 | `registry.json` | Viewing keys of all rounds | Stolen: seals, deadlines and times can be read, no names and no documents |
 | `offline/registry-seed.json` | Spending key of the round and billing accounts | Not needed by the server. Keep it offline |
 | `wallets/relay.json` | Hot wallet for sponsored records | Stolen: its small balance is gone |
-| `qalyp.db` | Ciphertext, public keys, memos, orders | Lost: receipts still verify from the chain. Stolen: ciphertext only |
+| `qalyp.db` | Ciphertext, public keys, memos, orders, and the answers of AI reviews for 24 hours | Lost: receipts still verify from the chain, but encrypted proposals that were not released yet are gone. Stolen: ciphertext, and the AI answers of the last day |
+| `used-accounts.json` | Numbers of the round accounts that were used | Keep it together with `registry.json`. Without it the server could use an old address again |
 
 All of this lives in `QALYP_DATA_DIR`, outside version control.
 
@@ -104,7 +107,7 @@ All of this lives in `QALYP_DATA_DIR`, outside version control.
 | Folder | What it covers |
 | --- | --- |
 | `tests/protocol` | Commitment (with a vector from an independent Python program), memo format, signatures, rules of a round, every verdict, encryption, ZIP 321. `attacks.test.ts` repeats the attacks listed in [SECURITY.md](SECURITY.md) |
-| `tests/disclosure` | Delivery proofs against official Zcash test vectors and real testnet transactions |
+| `tests/disclosure` | Delivery proofs against official Zcash test vectors |
 | `tests/server` | Complete rounds over HTTP, restarts, late and replaced bids, access rights, payments, the relay, abuse limits. A canary test searches all traffic, the database and the chain for readable words of the deal |
 | `tests/client` | PDF reports |
 | `tests/demo` | The published sample round: its receipts, files and saved evidence give the verdicts that the README names |
