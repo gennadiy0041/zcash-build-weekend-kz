@@ -1,0 +1,642 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router';
+import type { OpenedRound, Supplier } from '../../client/buyer.ts';
+import type { LocalFile } from '../../client/files.ts';
+import { verifyOnline } from '../../client/verifier.ts';
+import { fingerprint } from '../../protocol/keys.ts';
+import { LIMITS } from '../../protocol/manifest.ts';
+import type { BidReceipt } from '../../protocol/receipt.ts';
+import { readInbox } from '../../protocol/records.ts';
+import type { RankedBid } from '../../protocol/records.ts';
+import { utcTime } from '../../protocol/verify.ts';
+import type { Report } from '../../protocol/verify.ts';
+import { CopyField, Notice, Source, Spinner } from '../components/basics.tsx';
+import { Dialog, Field, FileList } from '../components/forms.tsx';
+import { marksOf, outcomeOfRecords, outcomeOfReport, recordOf, Register } from '../components/register.tsx';
+import type { Outcome, RegisterRow } from '../components/register.tsx';
+import { ReportView } from '../components/report.tsx';
+import { PhaseTag, SealProgress, TimeLeft } from '../components/round-parts.tsx';
+import { Seal } from '../components/seal.tsx';
+import { explorerLink, integer, localTime, plural, shorten, zoneOf } from '../lib/format.ts';
+import { fileSlug, messageOf, saveFile, useTask, useTitle } from '../lib/hooks.ts';
+import { useSession } from '../session.tsx';
+
+/** One line of the register: an invited supplier with everything the chain says about it. */
+type Entry = { supplier: Supplier; bids: RankedBid[]; counts: RankedBid | null };
+
+type Opened = { receipt: BidReceipt; files: LocalFile[]; report: Report };
+type OpenedBids = { [supplier: string]: Opened };
+
+export function RoundPage() {
+  const { id = '' } = useParams();
+  const { buyer } = useSession();
+  const { data: round, error } = useQuery({
+    queryKey: ['round', id, buyer?.token],
+    queryFn: () => buyer!.round(id),
+    enabled: buyer !== null,
+    refetchInterval: (query) => (query.state.data?.settled ? 30_000 : 6_000),
+  });
+  useTitle(round?.terms.title ?? 'Round');
+
+  if (!buyer || (error && 'status' in error && error.status === 404)) return <NotYours />;
+  if (error && !round) {
+    return (
+      <div className="page">
+        <Notice tone="fail" title={messageOf(error)} />
+      </div>
+    );
+  }
+  if (!round) {
+    return (
+      <div className="page">
+        <p className="loading">
+          <Spinner label="" /> Opening the round
+        </p>
+      </div>
+    );
+  }
+  return <RoundView round={round} />;
+}
+
+function NotYours() {
+  return (
+    <div className="page">
+      <header className="page__head">
+        <h1>This round is not in this browser</h1>
+        <p>
+          Rounds open only with the key of the workspace that created them. Use the browser in which you opened the round, or
+          load its key file under Your rounds.
+        </p>
+      </header>
+      <Link className="button" to="/rounds">
+        Go to your rounds
+      </Link>
+    </div>
+  );
+}
+
+function RoundView({ round }: { round: OpenedRound }) {
+  const inbox = useMemo(() => readInbox(round.evidence, round), [round]);
+  const entries = useMemo(
+    () =>
+      round.suppliers
+        .filter((supplier) => supplier.revokedAt === null)
+        .map((supplier): Entry => {
+          const bids = supplier.supplierKey ? (inbox.bids.get(supplier.supplierKey) ?? []) : [];
+          return { supplier, bids, counts: bids.find((bid) => bid.standing === 'effective') ?? null };
+        }),
+    [round, inbox],
+  );
+  const [selected, setSelected] = useState<string | null>(null);
+  const [opened, setOpened] = useState<OpenedBids>({});
+  const [inviting, setInviting] = useState(false);
+  const sealed = round.seal.progress === 'recorded';
+  const current = entries.find((entry) => entry.supplier.id === selected) ?? null;
+  const sealedCount = entries.filter((entry) => entry.counts).length;
+  const result = current && opened[current.supplier.id];
+
+  return (
+    <>
+      <div className="page page--wide">
+        <header className="page__head page__head--row">
+          <div>
+            <p className="crumb">
+              <Link to="/rounds">Your rounds</Link>
+            </p>
+            <h1>{round.terms.title}</h1>
+            <p className="tags">
+              <PhaseTag phase={round.phase} sealed={sealed} />
+              <span className="tag">Zcash testnet</span>
+            </p>
+          </div>
+          {round.phase === 'open' && entries.length < round.invitationLimit && (
+            <button type="button" className="button" onClick={() => setInviting(true)}>
+              Invite a supplier
+            </button>
+          )}
+        </header>
+        {!sealed && (
+          <section className="being-sealed">
+            <div>
+              <h2>Sealing your requirements</h2>
+              <p>You can invite suppliers now. They see the requirements as soon as the record is in a block.</p>
+            </div>
+            <SealProgress seal={round.seal} />
+          </section>
+        )}
+        {round.phase === 'closing' && (
+          <Notice tone="wait" title="The deadline has passed. The chain is closing the round.">
+            The next block could still carry an earlier time. When the median of the last 11 block times reaches the deadline,
+            usually after about three minutes, nothing more can arrive on time.
+          </Notice>
+        )}
+      </div>
+
+      <dl className="round-facts">
+        <div>
+          <dt>Deadline</dt>
+          <dd>{localTime(round.deadline)}</dd>
+          <dd className="round-facts__note">
+            {zoneOf(round.deadline)}. <TimeLeft deadline={round.deadline} phase={round.phase} />
+          </dd>
+          <dd>
+            <Source from={round.seal.height ? 'zcash' : 'device'} />
+          </dd>
+        </div>
+        <div>
+          <dt>Sealed on time</dt>
+          <dd>
+            {sealedCount} of {plural(entries.length, 'supplier')}
+          </dd>
+          <dd className="round-facts__note">{plural([...inbox.bids.values()].flat().length, 'bid record')} at the round address</dd>
+          <dd>
+            <Source from="zcash" />
+          </dd>
+        </div>
+        <div>
+          <dt>Requirements</dt>
+          <dd>{plural(round.terms.documents.length, 'document')}</dd>
+          <dd className="round-facts__note">
+            {round.seal.height ? `Sealed in block ${integer(round.seal.height)}` : 'Not in a block yet'}
+          </dd>
+          <dd>
+            <Source from={round.seal.height ? 'zcash' : 'server'} />
+          </dd>
+        </div>
+        <div>
+          <dt>Result</dt>
+          <dd>{round.phase === 'closed' ? (round.settled ? 'Final list' : 'Confirming') : 'Bids are locked'}</dd>
+          <dd className="round-facts__note">
+            {round.phase === 'closed'
+              ? round.settled
+                ? `Closed by the chain at block ${integer(round.closedHeight ?? round.evidence.tipHeight)}`
+                : 'Waiting for 10 confirmations'
+              : 'Released when the chain has closed the round'}
+          </dd>
+          <dd>
+            <Source from={round.phase === 'closed' ? 'zcash' : 'server'} />
+          </dd>
+        </div>
+      </dl>
+
+      <div className={`desk ${current ? 'desk--open' : ''}`}>
+        <Register
+          rows={rowsOf(round, entries, opened)}
+          deadline={round.deadline}
+          since={Math.floor(round.createdAt / 1000)}
+          selected={selected}
+          onSelect={(supplier) => setSelected(supplier === selected ? null : supplier)}
+        >
+          {entries.length === 0 && (
+            <div className="register__empty">
+              <p>No suppliers yet. Each one gets a private link, so they do not see each other.</p>
+              {round.phase === 'open' && (
+                <button type="button" className="button" onClick={() => setInviting(true)}>
+                  Invite the first supplier
+                </button>
+              )}
+            </div>
+          )}
+        </Register>
+        {current && (
+          <SupplierPanel
+            key={current.supplier.id}
+            round={round}
+            entry={current}
+            opened={opened[current.supplier.id] ?? null}
+            onOpened={(result) => setOpened((all) => ({ ...all, [current.supplier.id]: result }))}
+            onClose={() => setSelected(null)}
+          />
+        )}
+      </div>
+      {result && (
+        <section className="opened" id="result" key={current!.supplier.id}>
+          <ReportView report={result.report} />
+        </section>
+      )}
+
+      <div className="page page--wide page--tight">
+        <Exports round={round} entries={entries} opened={opened} onOpened={(results) => setOpened((all) => ({ ...all, ...results }))} />
+      </div>
+      <InviteDialog round={round} open={inviting} onClose={() => setInviting(false)} />
+    </>
+  );
+}
+
+// Register ---------------------------------------------------------------------------------------
+
+function outcomeOf({ supplier, bids }: Entry, round: OpenedRound, opened?: Opened): Outcome {
+  if (opened) return outcomeOfReport(opened.report);
+  const recorded = outcomeOfRecords(bids, round.deadline);
+  if (recorded) return recorded;
+  const moving = supplier.seals.some((seal) => ['queued', 'sending', 'sent', 'waiting'].includes(seal.progress));
+  if (round.phase !== 'open') return { glyph: 'none', tone: 'is-muted', title: 'No record', note: 'Nothing to verify' };
+  if (moving) return { glyph: 'waiting', tone: 'is-wait', title: 'Sealing now', note: 'Waiting for a block' };
+  return supplier.acceptedAt
+    ? { glyph: 'waiting', tone: 'is-muted', title: 'Accepted', note: 'Working on a bid' }
+    : { glyph: 'none', tone: 'is-muted', title: 'Invited', note: 'Not accepted yet' };
+}
+
+function rowsOf(round: OpenedRound, entries: Entry[], opened: OpenedBids): RegisterRow[] {
+  const { blockTime, height } = round.seal;
+  const own: RegisterRow = {
+    id: 'requirements',
+    name: 'Your requirements',
+    note: plural(round.terms.documents.length, 'document'),
+    marks: blockTime ? [{ time: blockTime, kind: 'counts' }] : [],
+    empty: 'Not in a block yet',
+    record: blockTime && height ? { seal: round.commitment, time: blockTime, height, faded: false } : null,
+    outcome: height
+      ? { glyph: 'fits', tone: 'is-pass', title: 'Sealed', note: 'Fixed for both sides' }
+      : { glyph: 'waiting', tone: 'is-wait', title: 'Sealing now', note: 'Waiting for a block' },
+    fixed: true,
+  };
+  return [
+    own,
+    ...entries.map((entry): RegisterRow => ({
+      id: entry.supplier.id,
+      name: entry.supplier.name,
+      note: entry.supplier.acceptedAt ? 'Invitation accepted' : 'Invited',
+      marks: marksOf(entry.bids),
+      empty: 'Nothing recorded',
+      record: recordOf(entry.bids),
+      outcome: outcomeOf(entry, round, opened[entry.supplier.id]),
+    })),
+  ];
+}
+
+// Supplier panel ---------------------------------------------------------------------------------
+
+const STANDING = { effective: 'Counts', superseded: 'Replaced', late: 'Late', unconfirmed: 'Waiting' } as const;
+
+function SupplierPanel({
+  round,
+  entry,
+  opened,
+  onOpened,
+  onClose,
+}: {
+  round: OpenedRound;
+  entry: Entry;
+  opened: Opened | null;
+  onOpened: (opened: Opened) => void;
+  onClose: () => void;
+}) {
+  const { supplier, bids, counts } = entry;
+  const { api, buyer } = useSession();
+  const queries = useQueryClient();
+  const opening = useTask();
+  const revoking = useTask();
+  const released = supplier.proposals.find((proposal) => proposal.released);
+
+  // On a narrow screen the details open below the register, where nobody would notice them.
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (panel.current && panel.current.getBoundingClientRect().top > window.innerHeight - 160) panel.current.scrollIntoView();
+  }, []);
+
+  return (
+    <aside ref={panel} className="panel" aria-label={`Details of ${supplier.name}`}>
+      <div className="panel__head">
+        <h2>{supplier.name}</h2>
+        <button type="button" className="icon-button" onClick={onClose} aria-label="Close details">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.6" />
+          </svg>
+        </button>
+      </div>
+
+      {opened ? (
+        <>
+          <FileList
+            files={opened.files}
+            action={(file) => (
+              <button type="button" className="link-button" onClick={() => saveFile(file.entry.name, file.bytes)}>
+                Save<span className="visually-hidden"> {file.entry.name}</span>
+              </button>
+            )}
+          />
+          <p className="panel__note">
+            These files were decrypted in this browser. {opened.report.verdict.summary}
+          </p>
+          <a className="button button--quiet" href="#result">
+            See the full result
+          </a>
+        </>
+      ) : (
+        <>
+          {bids.length > 0 && (
+            <ol className="versions">
+              {[...bids].reverse().map((bid, index) => (
+                <li key={bid.memo}>
+                  <Seal value={bid.record.commitment} tone={bid.standing === 'effective' ? 'ink' : 'faded'} />
+                  <div>
+                    <b>Version {bids.length - index}</b>
+                    <small>{bid.blockTime ? utcTime(bid.blockTime) : 'Not in a block yet'}</small>
+                    <small>
+                      <a href={explorerLink(bid.txid)} target="_blank" rel="noreferrer">
+                        <code>{shorten(bid.txid, 8, 6)}</code>
+                      </a>
+                    </small>
+                  </div>
+                  <span className={bid.standing === 'late' ? 'is-fail' : 'is-muted'}>{STANDING[bid.standing]}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {supplier.supplierKey && (
+            <dl className="panel__facts">
+              <div>
+                <dt>Key fingerprint</dt>
+                <dd>
+                  <code>{fingerprint(supplier.supplierKey)}</code>
+                </dd>
+                <dd className="fine">Compare it with the supplier by phone to be sure who accepted the invitation.</dd>
+              </div>
+            </dl>
+          )}
+          {released ? (
+            <div className="panel__open">
+              <button
+                type="button"
+                className="button"
+                disabled={opening.running}
+                onClick={() =>
+                  void opening.run(async () => {
+                    const proposal = await buyer!.openProposal(round.id, released.commitment);
+                    const report = await verifyOnline(api, proposal.receipt, proposal.files.map((file) => file.entry));
+                    onOpened({ ...proposal, report });
+                  })
+                }
+              >
+                {opening.running && <Spinner label="Opening" />}
+                Open and verify the proposal
+              </button>
+              <p className="fine">It is decrypted and checked in this browser.</p>
+            </div>
+          ) : (
+            <p className="panel__note">{proposalNote(round, entry)}</p>
+          )}
+          {opening.problem && <Notice tone="fail" title={opening.problem} />}
+          {round.phase === 'open' && (
+            <section className="panel__link">
+              <h3>Private invitation link</h3>
+              <CopyField value={supplier.link} label="invitation link" />
+              <p className="fine">Whoever has the link can read the requirements. Send it to this supplier only.</p>
+              {!counts && supplier.seals.length === 0 && (
+                <button
+                  type="button"
+                  className="link-button"
+                  disabled={revoking.running}
+                  onClick={() =>
+                    void revoking.run(async () => {
+                      await buyer!.revoke(round.id, supplier.id);
+                      await queries.invalidateQueries({ queryKey: ['round', round.id] });
+                    })
+                  }
+                >
+                  Take the invitation back
+                </button>
+              )}
+              {revoking.problem && <Notice tone="fail" title={revoking.problem} />}
+            </section>
+          )}
+        </>
+      )}
+    </aside>
+  );
+}
+
+function proposalNote(round: OpenedRound, { supplier, counts, bids }: Entry): string {
+  const delivered = supplier.proposals.some((proposal) => proposal.commitment === counts?.record.commitment);
+  if (round.phase === 'closed') {
+    if (counts) return 'The supplier kept the proposal and has not opened it yet. You can ask them to open it through their link.';
+    return bids.length > 0
+      ? 'The record came after the deadline, so the proposal is not released.'
+      : 'This supplier has no record in this round.';
+  }
+  if (counts) {
+    return delivered
+      ? 'The proposal has arrived encrypted. It is released when the round closes.'
+      : 'The supplier will open the proposal after the round closes.';
+  }
+  return supplier.acceptedAt
+    ? 'The supplier has opened the requirements and has not sealed a bid yet.'
+    : 'The supplier has not opened the link yet.';
+}
+
+// Export -----------------------------------------------------------------------------------------
+
+function Exports({
+  round,
+  entries,
+  opened,
+  onOpened,
+}: {
+  round: OpenedRound;
+  entries: Entry[];
+  opened: OpenedBids;
+  onOpened: (results: OpenedBids) => void;
+}) {
+  const { api, buyer } = useSession();
+  const reporting = useTask();
+  const archiving = useTask();
+  const slug = fileSlug(round.terms.title);
+
+  const report = () =>
+    void reporting.run(async () => {
+      const requirements = await buyer!.requirements(round.id);
+      const own = await verifyOnline(api, round.receipt, requirements.map((file) => file.entry));
+      const results: OpenedBids = {};
+      for (const { supplier } of entries) {
+        const released = supplier.proposals.find((proposal) => proposal.released);
+        if (!released || opened[supplier.id]) continue;
+        const proposal = await buyer!.openProposal(round.id, released.commitment);
+        results[supplier.id] = {
+          ...proposal,
+          report: await verifyOnline(api, proposal.receipt, proposal.files.map((file) => file.entry)),
+        };
+      }
+      onOpened(results);
+      const all = { ...opened, ...results };
+      const reports = [own, ...entries.flatMap(({ supplier }) => (all[supplier.id] ? [all[supplier.id]!.report] : []))];
+      const missing = entries
+        .filter(({ supplier }) => !all[supplier.id])
+        .map((entry) => {
+          const outcome = outcomeOf(entry, round);
+          return { name: entry.supplier.name, status: outcome.title, note: outcome.note };
+        });
+      const { reportPdf } = await import('../lib/report-pdf.ts');
+      saveFile(`${slug}-report.pdf`, await reportPdf(reports, { title: round.terms.title, others: missing }));
+    });
+
+  return (
+    <section className="exports">
+      <div>
+        <h2>Report for the file</h2>
+        <p>
+          Opens and verifies every released proposal in this browser, and puts the results with all block data into one PDF.
+        </p>
+        <button type="button" className="button" disabled={round.phase !== 'closed' || reporting.running} onClick={report}>
+          {reporting.running && <Spinner label="Creating the report" />}
+          Create the round report
+        </button>
+        {round.phase !== 'closed' && <p className="fine">Available when the round has closed.</p>}
+        {reporting.problem && <Notice tone="fail" title={reporting.problem} />}
+      </div>
+      <div>
+        <h2>Access for an auditor</h2>
+        <p>
+          The round receipt contains a read-only key for this round. It shows every record, and nothing of your other rounds.
+          It cannot spend and cannot open files.
+        </p>
+        <button
+          type="button"
+          className="button button--quiet"
+          disabled={archiving.running}
+          onClick={() =>
+            void archiving.run(async () => {
+              const receipt = await buyer!.completeReceipt(round);
+              saveFile(`${slug}-round-receipt.json`, JSON.stringify(receipt, null, 2));
+            })
+          }
+        >
+          {archiving.running && <Spinner label="Preparing" />}
+          Save the round receipt
+        </button>
+        {archiving.problem && <Notice tone="fail" title={archiving.problem} />}
+      </div>
+      <div>
+        <h2>Your sealed documents</h2>
+        <p>The exact requirements of this round, decrypted on this device.</p>
+        <Requirements round={round} />
+      </div>
+    </section>
+  );
+}
+
+function Requirements({ round }: { round: OpenedRound }) {
+  const { buyer } = useSession();
+  const [files, setFiles] = useState<LocalFile[] | null>(null);
+  const loading = useTask();
+  if (files) {
+    return (
+      <FileList
+        files={files}
+        action={(file) => (
+          <button type="button" className="link-button" onClick={() => saveFile(file.entry.name, file.bytes)}>
+            Save<span className="visually-hidden"> {file.entry.name}</span>
+          </button>
+        )}
+      />
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="button button--quiet"
+        disabled={loading.running}
+        onClick={() => void loading.run(async () => setFiles(await buyer!.requirements(round.id)))}
+      >
+        {loading.running && <Spinner label="Decrypting" />}
+        Show the documents
+      </button>
+      {loading.problem && <Notice tone="fail" title={loading.problem} />}
+    </>
+  );
+}
+
+// Invitations ------------------------------------------------------------------------------------
+
+function InviteDialog({ round, open, onClose }: { round: OpenedRound; open: boolean; onClose: () => void }) {
+  const { buyer } = useSession();
+  const queries = useQueryClient();
+  const [name, setName] = useState('');
+  const [invitation, setInvitation] = useState<{ name: string; link: string } | null>(null);
+  const creating = useTask();
+  useEffect(() => {
+    if (!open) return;
+    setInvitation(null);
+    setName('');
+  }, [open]);
+  const { clear } = creating;
+  useEffect(clear, [open, clear]);
+
+  const full = round.suppliers.filter((supplier) => supplier.revokedAt === null).length >= round.invitationLimit;
+  const mail = invitation
+    ? `mailto:?subject=${encodeURIComponent(`Invitation to bid: ${round.terms.title}`)}&body=${encodeURIComponent(
+        `Hello,\n\n${round.terms.buyer.name} invites you to bid for "${round.terms.title}".\n\n` +
+          `Deadline: ${utcTime(round.deadline)}\n\nThis private link opens the requirements and lets you seal your proposal. Please do not forward it:\n${invitation.link}\n`,
+      )}`
+    : '';
+
+  return (
+    <Dialog title={invitation ? `Link for ${invitation.name}` : 'Invite a supplier'} open={open} onClose={onClose}>
+      {invitation ? (
+        <>
+          <CopyField value={invitation.link} label="invitation link" />
+          <p>
+            The link opens the requirements and can be accepted once. The part after the # sign is a secret that never reaches
+            our server, so we cannot send the link for you.
+          </p>
+          <div className="dialog__foot">
+            <a className="button button--quiet" href={mail}>
+              Write an email
+            </a>
+            <button
+              type="button"
+              className="button button--quiet"
+              disabled={full}
+              onClick={() => {
+                setInvitation(null);
+                setName('');
+              }}
+            >
+              Invite another
+            </button>
+            <button type="button" className="button" onClick={onClose}>
+              Done
+            </button>
+          </div>
+        </>
+      ) : (
+        <form
+          className="form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void creating.run(async () => {
+              const { link } = await buyer!.invite(round.id, name);
+              setInvitation({ name: name.trim(), link });
+              await queries.invalidateQueries({ queryKey: ['round', round.id] });
+            });
+          }}
+        >
+          <Field label="Name of the supplier" hint="Only you see this name. It is stored encrypted." problem={creating.problem}>
+            {(ids) => (
+              <input
+                {...ids}
+                className="input"
+                value={name}
+                maxLength={LIMITS.party}
+                autoFocus
+                required
+                onChange={(event) => setName(event.target.value)}
+              />
+            )}
+          </Field>
+          <div className="dialog__foot">
+            <button type="button" className="button button--quiet" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="button" disabled={creating.running || !name.trim()}>
+              {creating.running && <Spinner label="Creating the link" />}
+              Create the link
+            </button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
+}

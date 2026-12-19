@@ -1,0 +1,235 @@
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import type { LocalFile } from '../../client/files.ts';
+import { fromUtf8 } from '../../protocol/bytes.ts';
+import type { Review, ReviewFinding, ReviewResponse } from '../../shared/api.ts';
+import { coins, dollars, plural } from '../lib/format.ts';
+import { messageOf, useTask } from '../lib/hooks.ts';
+import { usePrices, useSession, useStatus } from '../session.tsx';
+import { CopyButton, Notice, Source, Spinner } from './basics.tsx';
+import { Field } from './forms.tsx';
+import { PayOrder, useOrder } from './round-parts.tsx';
+
+const MIN = 200;
+const MAX = 24_000;
+
+/**
+ * Optional check of the requirements before they are sealed. It is the only feature that sends
+ * readable text away, so it works on text that the buyer pastes and approves, never on a file.
+ */
+export function RequirementsReview({ files }: { files: readonly LocalFile[] }) {
+  const status = useStatus();
+  const [open, setOpen] = useState(false);
+  const assistant = status.data?.assistant;
+  return (
+    <section className="form__section review">
+      <div className="review__head">
+        <div>
+          <h2>Review before sealing</h2>
+          <p>
+            Optional. An AI model looks for unclear and missing terms, and drafts an evaluation checklist. After sealing it is
+            too late to fix them.
+          </p>
+        </div>
+        {!open && assistant?.available && (
+          <button type="button" className="button button--quiet" onClick={() => setOpen(true)}>
+            Review the requirements
+          </button>
+        )}
+      </div>
+      {assistant && !assistant.available && (
+        <p className="fine">The assistant is not set up on this server. Everything else works without it.</p>
+      )}
+      {open && assistant?.available && <Workspace files={files} model={assistant.model ?? ''} />}
+    </section>
+  );
+}
+
+function Workspace({ files, model }: { files: readonly LocalFile[]; model: string }) {
+  const { api, ensureBuyer } = useSession();
+  const { data: prices } = usePrices();
+  const [text, setText] = useState('');
+  const [approved, setApproved] = useState(false);
+  const [orderId, setOrderId] = useState<string | null>(null);
+  const [started, setStarted] = useState(false);
+  const order = useOrder(orderId);
+  const ordering = useTask();
+  const starting = useTask();
+  const review = useQuery({
+    queryKey: ['review', orderId],
+    queryFn: () => api.review(ensureBuyer().token, orderId!),
+    enabled: started && orderId !== null,
+    refetchInterval: (query) => (query.state.data?.status === 'running' ? 2_500 : false),
+  });
+
+  const price = prices?.prices.find((entry) => entry.product === 'review');
+  const textFiles = files.filter((file) => /\.(txt|md)$/i.test(file.entry.name));
+  const length = text.trim().length;
+  const problem = length > MAX ? `Shorten the text to ${MAX.toLocaleString('en-US')} characters.` : null;
+  const ready = length >= MIN && length <= MAX && approved;
+
+  const start = () =>
+    void starting.run(async () => {
+      await api.startReview(ensureBuyer().token, orderId!, text.trim());
+      setStarted(true);
+      await review.refetch();
+    });
+
+  if (review.data?.status === 'done' && review.data.review) return <Result response={review.data} review={review.data.review} />;
+
+  const running = review.data?.status === 'running';
+  return (
+    <div className="review__body">
+      <Field
+        label="Text to review"
+        hint={
+          <>
+            Paste only text that you would publish. It goes to Overpay and the model provider ({model}). Leave out names of
+            people and anything confidential.
+          </>
+        }
+        problem={problem}
+      >
+        {(ids) => (
+          <textarea {...ids} className="input" value={text} disabled={running} onChange={(event) => setText(event.target.value)} />
+        )}
+      </Field>
+      <div className="review__tools">
+        <small>
+          {length.toLocaleString('en-US')} of {MAX.toLocaleString('en-US')} characters
+          {length > 0 && length < MIN && `, at least ${MIN}`}
+        </small>
+        {textFiles.map((file) => (
+          <button
+            key={file.entry.name}
+            type="button"
+            className="link-button"
+            onClick={() => {
+              try {
+                setText(fromUtf8(file.bytes));
+              } catch {
+                // The button is offered for text files only, so there is nothing useful to load.
+              }
+            }}
+          >
+            Use {file.entry.name}
+          </button>
+        ))}
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={approved} disabled={running} onChange={(event) => setApproved(event.target.checked)} />
+        This text may be shared with the AI provider.
+      </label>
+
+      {!orderId && (
+        <div className="actions">
+          <button
+            type="button"
+            className="button button--quiet"
+            disabled={!ready || ordering.running}
+            onClick={() =>
+              void ordering.run(async () => setOrderId((await api.createOrder(ensureBuyer().token, 'review')).id))
+            }
+          >
+            {ordering.running && <Spinner label="Creating the payment request" />}
+            Pay {dollars(price?.listCents ?? 200)}
+            {price && `, on testnet ${coins(price.zatoshis)}`}
+          </button>
+        </div>
+      )}
+      {order.data && !started && <PayOrder order={order.data} />}
+      {order.data?.status === 'paid' && !running && (
+        <div className="actions">
+          <button type="button" className="button" disabled={!ready || starting.running} onClick={start}>
+            {starting.running && <Spinner label="Starting the review" />}
+            {review.data?.status === 'failed' ? 'Try again at no cost' : 'Start the review'}
+          </button>
+        </div>
+      )}
+      {running && (
+        <p className="loading" role="status">
+          <Spinner label="" /> Reading your requirements. This takes up to a minute.
+        </p>
+      )}
+      {review.data?.status === 'failed' && <Notice tone="fail" title={review.data.problem ?? 'The review failed.'} />}
+      {[ordering.problem, starting.problem, review.error && messageOf(review.error)].filter(Boolean).map((message) => (
+        <Notice key={message as string} tone="fail" title={message as string} />
+      ))}
+    </div>
+  );
+}
+
+const SEVERITY: { [S in ReviewFinding['severity']]: string } = { high: 'tag tag--fail', medium: 'tag tag--wait', low: 'tag' };
+const KIND: { [K in ReviewFinding['kind']]: string } = { ambiguity: 'Unclear', missing: 'Missing', risk: 'Risk' };
+
+function Result({ response, review }: { response: ReviewResponse; review: Review }) {
+  const checklist = review.checklist.map((item) => `${item.weight}%  ${item.criterion}: ${item.evidence}`).join('\n');
+  return (
+    <div className="review__result">
+      <p className="review__summary">{review.summary}</p>
+      <h3>{plural(review.findings.length, 'point')} to settle before sealing</h3>
+      <ol className="findings">
+        {review.findings.map((finding) => (
+          <li key={finding.title}>
+            <div className="findings__title">
+              <span className={SEVERITY[finding.severity]}>{KIND[finding.kind]}</span>
+              <h4>{finding.title}</h4>
+            </div>
+            {finding.quote && <blockquote>{finding.quote}</blockquote>}
+            <p>{finding.detail}</p>
+            <div className="findings__suggestion">
+              <p>{finding.suggestion}</p>
+              <CopyButton value={finding.suggestion}>Copy wording</CopyButton>
+            </div>
+          </li>
+        ))}
+      </ol>
+      {review.checklist.length > 0 && (
+        <>
+          <div className="review__row">
+            <h3>Evaluation checklist</h3>
+            <CopyButton value={checklist}>Copy checklist</CopyButton>
+          </div>
+          <table className="checklist">
+            <thead>
+              <tr>
+                <th scope="col">Weight</th>
+                <th scope="col">Criterion</th>
+                <th scope="col">What to look for</th>
+              </tr>
+            </thead>
+            <tbody>
+              {review.checklist.map((item) => (
+                <tr key={item.criterion}>
+                  <td>{item.weight}%</td>
+                  <th scope="row">{item.criterion}</th>
+                  <td>{item.evidence}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {review.questions.length > 0 && (
+        <>
+          <h3>Questions a supplier will ask</h3>
+          <ul className="plain-list">
+            {review.questions.map((question) => (
+              <li key={question}>{question}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="review__cost">
+        <Source from="server">
+          {response.model ?? 'AI model'} through Overpay. You paid {dollars(response.listCents)} at list price.
+          {response.costCents !== null && ` The model cost ${dollars(response.costCents)}.`}
+        </Source>
+      </p>
+      <p className="fine">
+        An AI model wrote this. It can be wrong or incomplete, so decide yourself what to change. Then add the corrected
+        document above.
+      </p>
+    </div>
+  );
+}

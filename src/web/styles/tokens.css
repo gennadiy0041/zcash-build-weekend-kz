@@ -1,0 +1,69 @@
+/*
+ * Qalyp is Kazakh for "mould". One rule shapes the interface: what fits is round, what does not
+ * fit is square. Ink carries the identity. Green and red appear only for a state, gold only for
+ * facts that were read from Zcash.
+ */
+:root {
+  color-scheme: light;
+
+  --bg: #f2f5f4;
+  --plate: #ffffff;
+  --sunk: #e8edeb;
+
+  --ink: #0d1311;
+  --ink-2: #3e4844;
+  --ink-3: #5a6561;
+
+  --rule: #d3dbd8;
+  --rule-2: #a3afaa;
+  --pilot: #bcc6c2;
+  --mute: #74817c;
+
+  --pass: #00684a;
+  --pass-bg: #e3f1ec;
+  --fail: #c4270f;
+  --fail-bg: #fceae6;
+  --wait: #7a5200;
+  --wait-bg: #fbf1da;
+
+  /* Where a fact comes from: solid ink, double gold, dashed grey. */
+  --from-device: var(--ink);
+  --from-zcash: #ad7400;
+  --from-server: var(--ink-3);
+
+  --sans: 'Atkinson Hyperlegible Next Variable', 'Golos Text Variable', system-ui, sans-serif;
+  --mono: 'Atkinson Hyperlegible Mono Variable', ui-monospace, Consolas, monospace;
+
+  /* 1312 px of content. Rules run to the edge of the window. */
+  --edge: max(clamp(20px, 4.45vw, 64px), calc((100vw - 1312px) / 2));
+  --radius: 2px;
+  --shadow: 0 1px 2px rgb(13 19 17 / 0.06), 0 12px 32px rgb(13 19 17 / 0.14);
+  --ease: cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #0a0e0d;
+  --plate: #101514;
+  --sunk: #19201e;
+
+  --ink: #edf2f0;
+  --ink-2: #b5c0bb;
+  --ink-3: #8f9b96;
+
+  --rule: #232b28;
+  --rule-2: #4c5753;
+  --pilot: #36413d;
+  --mute: #7d8a85;
+
+  --pass: #45d19f;
+  --pass-bg: #0f2a21;
+  --fail: #ff6b4e;
+  --fail-bg: #33160f;
+  --wait: #f0b429;
+  --wait-bg: #2b2210;
+
+  --from-zcash: #f4b728;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 12px 32px rgb(0 0 0 / 0.6);
+}

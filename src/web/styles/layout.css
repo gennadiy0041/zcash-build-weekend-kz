@@ -1,0 +1,435 @@
+/* Top bar ---------------------------------------------------------------------------------- */
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  min-height: 60px;
+  padding: 0 var(--edge);
+  border-bottom: 1px solid var(--rule);
+  background: var(--bg);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.logo {
+  flex: none;
+  width: 25px;
+  height: 25px;
+}
+
+.top nav {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+}
+
+.top nav > a:not(.button) {
+  padding: 6px 12px;
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-size: 15px;
+  text-decoration: none;
+}
+
+.top nav > a:not(.button):hover {
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.top nav > a.active {
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 7px;
+}
+
+.network {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px 0 auto;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.network i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mute);
+}
+
+.network i.is-ready {
+  background: var(--pass);
+}
+
+.top .switch {
+  margin-right: 16px;
+}
+
+.top__menu {
+  display: none;
+}
+
+@media (max-width: 1119px) {
+  .top__menu {
+    display: block;
+    min-height: 40px;
+    margin-left: auto;
+    padding: 0 16px;
+    border: 1px solid var(--mute);
+    border-radius: var(--radius);
+    background: none;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .top nav {
+    display: none;
+    position: absolute;
+    inset: 100% 0 auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 8px var(--edge) 24px;
+    border-block: 1px solid var(--rule);
+    background: var(--bg);
+    box-shadow: var(--shadow);
+  }
+
+  .top nav.is-open {
+    display: flex;
+  }
+
+  .top nav > a:not(.button) {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--rule);
+    border-radius: 0;
+    font-size: 17px;
+  }
+
+  .top nav > a:not(.button):hover {
+    background: none;
+  }
+
+  .network,
+  .top .switch {
+    justify-content: flex-start;
+    margin: 12px 0 0;
+  }
+
+  .top nav .button {
+    min-height: 44px;
+    margin-top: 12px;
+    font-size: 16px;
+  }
+}
+
+/* Foot ------------------------------------------------------------------------------------- */
+
+.foot {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 2fr) minmax(0, 2fr) minmax(0, 4fr);
+  gap: 32px 48px;
+  padding: 48px var(--edge) 64px;
+  border-top: 1px solid var(--rule);
+  font-size: 15px;
+}
+
+.foot > div p {
+  margin-top: 8px;
+  color: var(--ink-2);
+}
+
+.foot nav {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 8px;
+}
+
+.foot nav a {
+  color: var(--ink-2);
+  text-decoration-color: var(--rule-2);
+}
+
+.foot nav a:hover {
+  color: var(--ink);
+  text-decoration-color: currentcolor;
+}
+
+.foot__note {
+  color: var(--ink-3);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+@media (max-width: 899px) {
+  .foot {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .foot > div,
+  .foot__note {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Pages ------------------------------------------------------------------------------------ */
+
+.page {
+  padding: 56px var(--edge) 104px;
+}
+
+.page--wide {
+  padding-bottom: 36px;
+}
+
+.page--tight {
+  padding-block: 48px 104px;
+}
+
+.page__head {
+  margin-bottom: 40px;
+}
+
+.page__head--row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px 48px;
+}
+
+.page__head h1 {
+  max-width: 22em;
+  font-size: clamp(34px, 3.6vw, 48px);
+  line-height: 1.06;
+  letter-spacing: -0.03em;
+  overflow-wrap: break-word;
+}
+
+.page__head p {
+  max-width: 41em;
+  margin-top: 14px;
+  color: var(--ink-2);
+  font-size: 17px;
+  line-height: 27px;
+}
+
+.page__head .crumb {
+  margin: 0 0 10px;
+  color: var(--ink-3);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.section-head {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 20px 96px;
+  padding: 104px var(--edge) 44px;
+}
+
+.section-head h2,
+.questions > h2,
+.closing h2 {
+  font-size: clamp(32px, 3.8vw, 54px);
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+}
+
+.section-head p {
+  max-width: 38em;
+  color: var(--ink-2);
+  font-size: 17px;
+  line-height: 27px;
+}
+
+@media (max-width: 899px) {
+  .section-head {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 72px 32px;
+  }
+
+  .page {
+    padding-block: 36px 72px;
+  }
+
+  .page--wide {
+    padding-bottom: 28px;
+  }
+
+  .page__head {
+    margin-bottom: 28px;
+  }
+}
+
+/* Two columns: the work on the left, what to know about it on the right -------------------- */
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 344px;
+  align-items: start;
+  gap: 56px;
+}
+
+.columns > .form {
+  border: 1px solid var(--rule);
+  background: var(--plate);
+}
+
+.columns > .form > .notice,
+.columns > .form > .actions {
+  margin: 24px 32px;
+}
+
+.columns > .form > .form__section + .actions,
+.columns > .form > .notice + .actions {
+  margin-top: 0;
+}
+
+@media (max-width: 1023px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 40px;
+  }
+}
+
+@media (max-width: 640px) {
+  .columns > .form {
+    margin-inline: calc(var(--edge) * -1);
+    border-inline: 0;
+  }
+
+  .columns > .form > .notice,
+  .columns > .form > .actions {
+    margin: 20px var(--edge);
+  }
+}
+
+/* Text helpers ----------------------------------------------------------------------------- */
+
+.lead {
+  color: var(--ink-2);
+  font-size: 18px;
+  line-height: 28px;
+}
+
+.fine {
+  color: var(--ink-3);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.actions .fine {
+  flex: 1 1 16em;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink-2);
+}
+
+.plain-list {
+  display: grid;
+  gap: 10px;
+}
+
+.plain-list li {
+  position: relative;
+  padding-left: 20px;
+}
+
+.plain-list li::before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  top: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+/* Disclosure: the sign is drawn, so it looks the same in every browser --------------------- */
+
+summary {
+  position: relative;
+  padding-right: 36px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::before,
+summary::after {
+  content: '';
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  width: 14px;
+  height: 2px;
+  margin-top: -1px;
+  background: currentcolor;
+}
+
+summary::after {
+  transform: rotate(90deg);
+  transition: transform 0.16s;
+}
+
+details[open] > summary::after {
+  transform: none;
+}
+
+summary:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.only-narrow {
+  display: none;
+}

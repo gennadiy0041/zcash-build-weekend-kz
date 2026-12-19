@@ -1,0 +1,70 @@
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { createContext, use, useCallback, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
+import { Api, ApiError } from '../client/api.ts';
+import { Buyer } from '../client/buyer.ts';
+import { workspace } from './lib/storage.ts';
+
+const api = new Api();
+
+const queries = new QueryClient({
+  defaultOptions: {
+    queries: {
+      // A refusal does not change by asking again. Only a lost connection does.
+      retry: (count, error) => count < 2 && error instanceof ApiError && (error.status === 0 || error.status >= 500),
+      staleTime: 2_000,
+    },
+  },
+});
+
+type Session = {
+  api: Api;
+  /** The buyer of this browser, or `null` until a first round or a key file exists. */
+  buyer: Buyer | null;
+  /** Creates the workspace of this browser when it is needed for the first time. */
+  ensureBuyer: () => Buyer;
+  restoreBuyer: (keyFile: string) => boolean;
+};
+
+const SessionContext = createContext<Session | null>(null);
+
+const makeBuyer = (secret: string): Buyer => new Buyer(api, secret, window.location.origin);
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const [buyer, setBuyer] = useState<Buyer | null>(() => {
+    const secret = workspace.secret();
+    return secret ? makeBuyer(secret) : null;
+  });
+  const ensureBuyer = useCallback(() => {
+    if (buyer) return buyer;
+    const created = makeBuyer(workspace.ensure());
+    setBuyer(created);
+    return created;
+  }, [buyer]);
+  const restoreBuyer = useCallback((keyFile: string) => {
+    if (!workspace.restore(keyFile)) return false;
+    queries.clear();
+    setBuyer(makeBuyer(workspace.ensure()));
+    return true;
+  }, []);
+  const session = useMemo(() => ({ api, buyer, ensureBuyer, restoreBuyer }), [buyer, ensureBuyer, restoreBuyer]);
+  return (
+    <QueryClientProvider client={queries}>
+      <SessionContext value={session}>{children}</SessionContext>
+    </QueryClientProvider>
+  );
+}
+
+export function useSession(): Session {
+  const session = use(SessionContext);
+  if (!session) throw new Error('SessionProvider is missing');
+  return session;
+}
+
+export function useStatus() {
+  return useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 15_000 });
+}
+
+export function usePrices() {
+  return useQuery({ queryKey: ['prices'], queryFn: api.prices, staleTime: 5 * 60_000 });
+}

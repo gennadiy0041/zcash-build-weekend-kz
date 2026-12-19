@@ -1,0 +1,695 @@
+/* Buttons and links ---------------------------------------------------------------------- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 9px 20px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: var(--plate);
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    color 0.12s,
+    border-color 0.12s;
+}
+
+.button:hover {
+  background: var(--ink-2);
+  border-color: var(--ink-2);
+}
+
+.button--quiet {
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--mute);
+}
+
+.button--quiet:hover {
+  background: var(--plate);
+  border-color: var(--ink);
+}
+
+.button--small {
+  min-height: 32px;
+  padding: 5px 12px;
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.button[disabled],
+.button[aria-disabled='true'] {
+  background: var(--sunk);
+  border-color: var(--rule-2);
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration-thickness: 2px;
+}
+
+/* Where a fact comes from: the line style is the code, the text is the meaning -------------- */
+
+.source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--ink-3);
+}
+
+.source::before {
+  content: '';
+  flex: none;
+  width: 18px;
+  height: 2px;
+  background: var(--from-device);
+}
+
+.source--zcash::before {
+  height: 6px;
+  background: linear-gradient(var(--from-zcash) 2px, transparent 2px 4px, var(--from-zcash) 4px);
+}
+
+.source--server::before {
+  background: repeating-linear-gradient(90deg, var(--from-server) 0 4px, transparent 4px 7px);
+}
+
+/* Marks: round fits, square does not, a ring fits with a limit ------------------------------ */
+
+.mark {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--pass);
+}
+
+.mark--note {
+  background: none;
+  border: 3px solid var(--pass);
+}
+
+.mark--fail {
+  border-radius: 0;
+  background: var(--fail);
+}
+
+.mark--pending {
+  background: none;
+  border: 3px solid var(--wait);
+  border-top-color: transparent;
+  animation: turn 1.4s linear infinite;
+}
+
+.mark--unknown {
+  width: 6px;
+  height: 6px;
+  margin: 3px;
+  background: var(--mute);
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.glyph {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+.is-pass {
+  color: var(--pass);
+}
+
+.is-fail {
+  color: var(--fail);
+}
+
+.is-wait {
+  color: var(--wait);
+}
+
+.is-muted {
+  color: var(--ink-3);
+}
+
+/* Seals ----------------------------------------------------------------------------------- */
+
+.seal {
+  aspect-ratio: 1;
+  width: 100%;
+  --on: var(--ink);
+}
+
+.seal svg {
+  width: 100%;
+  height: 100%;
+}
+
+.seal .on {
+  stroke: var(--on);
+}
+
+.seal .off {
+  stroke: var(--pilot);
+}
+
+.seal .extra {
+  fill: var(--fail);
+}
+
+.seal .lost {
+  fill: none;
+  stroke: var(--fail);
+}
+
+.seal--pass {
+  --on: var(--pass);
+}
+
+.seal--faded {
+  --on: var(--mute);
+}
+
+/* Segmented choice ------------------------------------------------------------------------- */
+
+.segments {
+  display: flex;
+  border: 1px solid var(--mute);
+  border-radius: var(--radius);
+  background: var(--plate);
+}
+
+.segments label {
+  position: relative;
+  display: grid;
+  flex: 1 0 auto;
+  cursor: pointer;
+}
+
+.segments label + label {
+  border-left: 1px solid var(--mute);
+}
+
+.segments input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.segments span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 4px 12px;
+  font-size: 14px;
+  line-height: 18px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.segments label:hover span {
+  color: var(--ink);
+}
+
+.segments input:checked + span {
+  background: var(--ink);
+  color: var(--plate);
+}
+
+.segments input:focus-visible + span {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* Form fields ------------------------------------------------------------------------------ */
+
+.field {
+  display: grid;
+  gap: 6px;
+}
+
+.field > label,
+.field > .field__label {
+  font-weight: 600;
+}
+
+.field__hint {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-3);
+}
+
+.field__problem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--fail);
+}
+
+.input {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--mute);
+  border-radius: var(--radius);
+  background: var(--plate);
+}
+
+.input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.input:hover {
+  border-color: var(--ink);
+}
+
+.input[aria-invalid='true'] {
+  border-color: var(--fail);
+  box-shadow: inset 0 0 0 1px var(--fail);
+}
+
+textarea.input {
+  min-height: 160px;
+  resize: vertical;
+}
+
+.option {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 2px 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--radius);
+  background: var(--plate);
+  cursor: pointer;
+}
+
+.option + .option {
+  margin-top: 8px;
+}
+
+.option:hover {
+  border-color: var(--ink);
+}
+
+.option input {
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+  accent-color: var(--ink);
+}
+
+.option strong {
+  font-weight: 600;
+}
+
+.option span {
+  grid-column: 2;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-2);
+}
+
+.option:has(input:checked) {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.option:has(input:disabled) {
+  background: var(--sunk);
+  border-color: var(--rule);
+  cursor: not-allowed;
+}
+
+.option:has(input:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.option input:focus-visible {
+  outline: none;
+}
+
+/* File drop -------------------------------------------------------------------------------- */
+
+.drop {
+  position: relative;
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  padding: 20px;
+  border: 1px dashed var(--mute);
+  border-radius: var(--radius);
+  background: var(--plate);
+  transition: background-color 0.12s;
+}
+
+.drop:hover,
+.drop--over {
+  border-color: var(--ink);
+  background: var(--sunk);
+}
+
+.drop--over {
+  border-style: solid;
+}
+
+.drop:has(input:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.drop input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.drop strong {
+  font-weight: 600;
+}
+
+.drop strong u {
+  text-underline-offset: 3px;
+}
+
+.drop span {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink-3);
+}
+
+.file-list {
+  border-top: 1px solid var(--rule);
+}
+
+.file-list li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.file-list b {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.file-list small {
+  color: var(--ink-3);
+}
+
+/* Messages --------------------------------------------------------------------------------- */
+
+.notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 14px 16px;
+  border-left: 4px solid var(--ink);
+  background: var(--sunk);
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.notice > .mark {
+  margin-top: 5px;
+}
+
+.notice > div {
+  grid-column: 2;
+}
+
+.notice > div:only-child {
+  grid-column: 1 / -1;
+}
+
+.notice strong {
+  display: block;
+  font-weight: 600;
+}
+
+.notice--fail {
+  border-color: var(--fail);
+  background: var(--fail-bg);
+}
+
+.notice--wait {
+  border-color: var(--wait);
+  background: var(--wait-bg);
+}
+
+.notice--pass {
+  border-color: var(--pass);
+  background: var(--pass-bg);
+}
+
+.notice .button {
+  margin-top: 10px;
+}
+
+/* Copyable value --------------------------------------------------------------------------- */
+
+.copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  border: 1px solid var(--mute);
+  border-radius: var(--radius);
+  background: var(--plate);
+}
+
+.copy code {
+  padding: 8px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 24px;
+}
+
+.copy button {
+  min-width: 76px;
+  padding: 0 14px;
+  border: 0;
+  border-left: 1px solid var(--mute);
+  background: none;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.copy button:hover {
+  background: var(--sunk);
+}
+
+.qr {
+  width: 208px;
+  padding: 12px;
+  background: #fff;
+  color: #0d1311;
+}
+
+/* Dialog ----------------------------------------------------------------------------------- */
+
+.dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--radius);
+  background: var(--plate);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  overflow: auto;
+}
+
+.dialog::backdrop {
+  background: rgb(13 19 17 / 0.5);
+}
+
+.dialog__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--plate);
+}
+
+.dialog__head h2 {
+  font-size: 20px;
+  line-height: 26px;
+  letter-spacing: -0.01em;
+}
+
+.dialog__body {
+  display: grid;
+  gap: 20px;
+  padding: 24px;
+}
+
+.dialog__foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.icon-button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: -6px -8px -6px 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  background: var(--sunk);
+}
+
+/* Small parts ------------------------------------------------------------------------------ */
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--radius);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.tag--pass {
+  border-color: var(--pass);
+  color: var(--pass);
+}
+
+.tag--wait {
+  border-color: var(--wait);
+  color: var(--wait);
+}
+
+.tag--fail {
+  border-color: var(--fail);
+  color: var(--fail);
+}
+
+.spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentcolor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: turn 0.9s linear infinite;
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.switch i {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  border: 1px solid var(--mute);
+  border-radius: var(--radius);
+  background: var(--plate);
+}
+
+.switch i::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 12px;
+  height: 12px;
+  background: var(--ink);
+  transition: transform 0.16s;
+}
+
+.switch[aria-checked='true'] i::after {
+  transform: translateX(16px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .mark,
+  .source::before,
+  .seal svg,
+  .glyph,
+  .switch i::after {
+    forced-color-adjust: none;
+  }
+}
