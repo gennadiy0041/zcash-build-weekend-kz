@@ -5,8 +5,9 @@ import { Supplier } from '../../src/client/supplier.ts';
 import { verifyOnline } from '../../src/client/verifier.ts';
 import { commit, newSalt } from '../../src/protocol/commitment.ts';
 import { pack, sealToBuyer } from '../../src/protocol/envelope.ts';
-import { newSecret, supplierKeys } from '../../src/protocol/keys.ts';
+import { newSecret, supplierKeys, workspaceKeys } from '../../src/protocol/keys.ts';
 import { parseMemo, signRecord } from '../../src/protocol/memo.ts';
+import { makeRoundReceipt } from '../../src/protocol/receipt.ts';
 import type { BidReceipt, Receipt } from '../../src/protocol/receipt.ts';
 import { ShieldedChain } from '../support/shielded-chain.ts';
 import { otherAddress, startServer, textFile } from '../support/test-server.ts';
@@ -130,6 +131,7 @@ describe('a dishonest supplier', () => {
     const manifest = {
       ...opening.manifest,
       deadline: opening.manifest.deadline + 7 * 86_400,
+      fromHeight: chain.height,
       buyer: { ...opening.manifest.buyer, signingKey: fake.publicKey },
     };
     const terms = { manifest, salt: newSalt() };
@@ -272,6 +274,25 @@ describe('a dishonest supplier', () => {
 });
 
 describe('a dishonest buyer', () => {
+  it('cannot seal new terms at the same address after reading the prices', async () => {
+    const secret = newSecret();
+    buyer = new Buyer(server.api, secret, 'https://proof.example');
+    const round = await openRound();
+    const { supplier } = await invite(round);
+    await bid(supplier, 'Total price: $15,000.');
+    await settle(12);
+    await close();
+    const { receipt, recordAddress } = await buyer.round(round);
+    const { publicKey, secretKey } = workspaceKeys(secret).signingFor(recordAddress);
+    const deadline = chain.time + 3600;
+    const second = { manifest: { ...receipt.opening.manifest, deadline, fromHeight: chain.height }, salt: newSalt() };
+    const memo = signRecord({ kind: 'round', deadline, commitment: commit(second), key: publicKey }, secretKey);
+    const txid = chain.broadcast([{ to: recordAddress, amount: 10_000n, memo }]);
+    await settle(12);
+    const reopened = { ...makeRoundReceipt(second, memo), delivery: chain.proofOfSender(txid) };
+    expect((await check(reopened, await buyer.requirements(round))).verdict.code).toBe('conflict');
+  });
+
   it('learns nothing from the invitation link, although the buyer wrote it', async () => {
     const round = await openRound();
     const { id, link } = await buyer.invite(round, 'Pewter Latch Security');

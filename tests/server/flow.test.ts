@@ -170,7 +170,9 @@ describe('a complete round', () => {
         const behind = (height: number) => reads > 0 && height >= 4_762_010;
         const refresh: ChainReader['refresh'] = async () => {
           const clock = await reader.refresh();
-          return behind(clock.height) ? { ...clock, height: 4_762_005, medianTime: clock.medianTime - 86_400 } : clock;
+          return behind(clock.height)
+            ? { ...clock, height: 4_762_005, settledTime: clock.settledTime - 86_400 }
+            : clock;
         };
         const received: ChainReader['received'] = async (key) => {
           const payments = await reader.received(key);
@@ -269,9 +271,13 @@ describe('revised, late and missing bids', () => {
     chain.time += 10 * 60;
     await server.tick();
     expect((await buyer.round(id)).phase).toBe('closing');
-    chain.pass(25 * 12);
+    // Now no later block can be on time. But this one could still be replaced.
+    chain.pass(25 * 7);
     await server.tick();
-    expect((await buyer.round(id)).phase).toBe('closed');
+    expect((await buyer.round(id)).phase).toBe('closing');
+    chain.pass(25 * 9);
+    await server.tick();
+    expect(await buyer.round(id)).toMatchObject({ phase: 'closed', settled: true });
   });
 
   it('lets a supplier keep the file and open the bid after closing', async () => {

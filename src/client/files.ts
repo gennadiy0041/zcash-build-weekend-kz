@@ -1,5 +1,5 @@
 import { sha256Hex } from '../protocol/bytes.ts';
-import { LIMITS } from '../protocol/manifest.ts';
+import { cleanLabel, LIMITS } from '../protocol/manifest.ts';
 import type { DocumentEntry } from '../protocol/manifest.ts';
 
 /** A file that was read into memory on this device. */
@@ -7,7 +7,7 @@ export type LocalFile = { entry: DocumentEntry; bytes: Uint8Array<ArrayBuffer> }
 
 export async function readFile(file: { name: string; arrayBuffer(): Promise<ArrayBuffer> }): Promise<LocalFile> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  return { bytes, entry: { name: file.name, size: bytes.length, sha256: await sha256Hex(bytes) } };
+  return { bytes, entry: { name: cleanLabel(file.name), size: bytes.length, sha256: await sha256Hex(bytes) } };
 }
 
 /** Adds files to a selection. A file with the same name replaces the earlier one. */

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { fingerprint, parseFingerprint } from '../../src/protocol/keys.ts';
 import type { Receipt } from '../../src/protocol/receipt.ts';
 import { parseReceipt } from '../../src/protocol/receipt.ts';
 import { duration, utcTime, verify } from '../../src/protocol/verify.ts';
@@ -155,15 +156,6 @@ describe('limits of what was read', () => {
     expect(run({ receipt: bid.receipt, files, evidence: evidence(young) }).verdict.code).toBe('confirming');
   });
 
-  it('ignores records from before the sealed start height', async () => {
-    const later = await makeRound({ fromHeight: 4_762_000 });
-    const requirements = [await entry('requirements.pdf', REQUIREMENTS)];
-    const at = (height: number) =>
-      run({ receipt: later.receipt, files: requirements, evidence: evidence([onChain(later.memo, { height })]) });
-    expect(at(4_761_999).verdict.code).toBe('missing');
-    expect(at(4_762_000).verdict.code).toBe('verified');
-  });
-
   it('mentions requirements that were sealed only after the bid', () => {
     const reversed = evidence([onChain(bid.memo, { height: 10 }), onChain(round.memo, { height: 20 })]);
     expect(check(run({ receipt: bid.receipt, evidence: reversed }), 'deadline')).toMatchObject({
@@ -201,6 +193,26 @@ describe('identity', () => {
       status: 'fail',
       summary: 'This round was opened with another key.',
     });
+  });
+
+  it('compares the key of the buyer with one from another source', async () => {
+    const files = [await entry('proposal.pdf', PROPOSAL)];
+    const expected = fingerprint(round.signing.publicKey);
+    const compare = (buyerFingerprint: string) =>
+      run({
+        receipt: bid.receipt,
+        files,
+        evidence: evidence([onChain(round.memo), onChain(bid.memo)]),
+        buyerFingerprint,
+      });
+    expect(compare(expected).verdict.code).toBe('verified');
+    expect(check(compare(expected), 'identity').summary).toContain('is the one that you entered');
+    expect(compare('07B4 A30C DBD5 91E4').verdict).toMatchObject({
+      code: 'wrong-key',
+      summary: expect.stringContaining('another buyer key than the one that you entered'),
+    });
+    expect(parseFingerprint(` ${expected.toLowerCase().replaceAll(' ', '-')} `)).toBe(expected);
+    expect(parseFingerprint('07B4 A30C')).toBeNull();
   });
 
   it('never claims that a legal identity was verified', () => {

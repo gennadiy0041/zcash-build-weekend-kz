@@ -47,8 +47,8 @@ We attacked our own first version before release, and several attempts worked. E
 | A receipt carries the viewing key of another account with more convenient records | The command line derives the address from the key and ignores a key that does not fit |
 | A supplier or a buyer names a later start for the search, so that earlier records stay hidden | The start is part of the sealed requirements |
 | A supplier sends the buyer another offer, or an older version, instead of the sealed one | The buyer's browser refuses a receipt that is not the one of the record that counts |
-| A supplier adds a file after the deadline | "Changed after sealing", and the file is named as not sealed |
-| A supplier sealed two files with two prices and lets them change names after closing | "Changed after sealing". The buyer gets every file under its sealed name |
+| A supplier adds a file after the deadline | "Does not match the seal", and the file is named as not sealed |
+| A supplier sealed two files with two prices and lets them change names after closing | "Does not match the seal". The buyer gets every file under its sealed name |
 | A supplier overwrites the opened proposal when the number of bids is known | Refused. What the buyer can read stays as it is |
 | Somebody sends an older bid record after the newer one, to bring a replaced price back: the supplier, the buyer, a miner who turns two records around, or our own relay after a network error | The newer bid counts, because its higher version number is part of the signed record |
 | Somebody copies a record of another round of the same buyer into this one, to make the buyer look dishonest | Ignored. The buyer has a different signing key in every round |

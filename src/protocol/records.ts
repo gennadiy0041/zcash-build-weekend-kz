@@ -36,14 +36,16 @@ export type Evidence = {
  */
 export const SETTLED_CONFIRMATIONS = 10;
 
+/** No record in the final format of this protocol is older than this testnet block. */
+export const FIRST_BLOCK = 4_762_600;
+
 /** What identifies a round on the chain. Only the buyer's key can seal it. */
-export type RoundTerms = { commitment: string; deadline: number; buyerKey: string; fromHeight: number };
+export type RoundTerms = { commitment: string; deadline: number; buyerKey: string };
 
 export const termsOf = (opening: Opening<RoundManifest>): RoundTerms => ({
   commitment: commit(opening),
   deadline: opening.manifest.deadline,
   buyerKey: opening.manifest.buyer.signingKey,
-  fromHeight: opening.manifest.fromHeight,
 });
 
 export type Located<R> = ChainMemo & { record: R };
@@ -55,6 +57,11 @@ export type Inbox = {
   roundRecord: Located<RoundRecord> | null;
   /** Other versions that the buyer sealed with the key of this round. */
   conflictingRounds: Located<RoundRecord>[];
+  /**
+   * Whether one of those versions was here before this one. A buyer who has read the prices could
+   * seal new terms with a later deadline, so a bid for such terms is never plainly verified.
+   */
+  reopened: boolean;
   /**
    * A round record with another key that was here first. An address belongs to one round, and
    * nobody but the buyer learns it before the buyer's record is in a block. These terms were
@@ -82,9 +89,9 @@ export function byChainOrder(a: ChainMemo, b: ChainMemo): number {
 /**
  * Reads every memo in a round's inbox and applies the rules of the round:
  *
- * - nothing before the sealed start height belongs to the round;
  * - the first round record at the address decides whose round it is, and only bids that name this
  *   round count, unless the buyer signed them;
+ * - a record is never left out because of something that a receipt says, such as a start height;
  * - a memo that appears twice counts once, at its first position;
  * - a bid is on time when its block time is not later than the deadline;
  * - of the on-time bids of a supplier the one with the highest signed version is effective, so
@@ -100,8 +107,7 @@ export function readInbox(evidence: Pick<Evidence, 'memos'>, round: RoundTerms):
 
   for (const memo of [...evidence.memos].sort(byChainOrder)) {
     const parsed = parseMemo(memo.memo);
-    const tooEarly = memo.height !== null && memo.height < round.fromHeight;
-    if (!parsed.ok || tooEarly || (parsed.record.kind === 'bid' && parsed.record.key === round.buyerKey)) {
+    if (!parsed.ok || (parsed.record.kind === 'bid' && parsed.record.key === round.buyerKey)) {
       ignored += 1;
       continue;
     }
@@ -130,7 +136,8 @@ export function readInbox(evidence: Pick<Evidence, 'memos'>, round: RoundTerms):
     const counts = onTime.reduce((best, bid) => (bid.record.version > best.record.version ? bid : best), onTime[0]!);
     for (const bid of onTime) if (bid !== counts) bid.standing = 'superseded';
   }
-  return { roundRecord, conflictingRounds, foreignRound, bids, ignored };
+  const reopened = roundRecord !== null && conflictingRounds.some((other) => byChainOrder(other, roundRecord!) < 0);
+  return { roundRecord, conflictingRounds, reopened, foreignRound, bids, ignored };
 }
 
 function standingOf(memo: ChainMemo, deadline: number): BidStanding {

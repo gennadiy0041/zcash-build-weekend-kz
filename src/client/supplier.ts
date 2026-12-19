@@ -2,7 +2,7 @@ import { commit, newSalt } from '../protocol/commitment.ts';
 import { fromBase64url } from '../protocol/bytes.ts';
 import { decrypt, pack, sealToBuyer } from '../protocol/envelope.ts';
 import { invitationKeys, openingToken, supplierKeys, tokenHash } from '../protocol/keys.ts';
-import { bidManifestSchema, PROTOCOL } from '../protocol/manifest.ts';
+import { bidManifestSchema, cleanLabel, PROTOCOL } from '../protocol/manifest.ts';
 import type { BidManifest, Opening, RoundManifest } from '../protocol/manifest.ts';
 import { parseMemo, signRecord } from '../protocol/memo.ts';
 import { makeBidReceipt } from '../protocol/receipt.ts';
@@ -102,7 +102,7 @@ export class Supplier {
       protocol: PROTOCOL,
       kind: 'bid',
       round: commit(input.round),
-      supplier: { name: input.name, signingKey: this.signingKey },
+      supplier: { name: cleanLabel(input.name), signingKey: this.signingKey },
       documents: input.files.map((file) => file.entry),
     });
     const opening: Opening<BidManifest> = { manifest, salt: newSalt() };

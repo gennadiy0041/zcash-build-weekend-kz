@@ -25,7 +25,7 @@ export const PROPOSAL_CHANGED = 'Total price for the work described above: $19,0
 
 const RECORD_ADDRESS = 'utest1exampleaddress';
 
-type RoundOptions = { secret?: number; salt?: number; requirements?: string; deadline?: number; fromHeight?: number };
+type RoundOptions = { secret?: number; salt?: number; requirements?: string; deadline?: number };
 
 export async function makeRound(options: RoundOptions = {}) {
   const keys = workspaceKeys(testSecret(options.secret ?? 1));
@@ -42,7 +42,7 @@ export async function makeRound(options: RoundOptions = {}) {
     },
     deadline: options.deadline ?? DEADLINE,
     recordAddress: RECORD_ADDRESS,
-    fromHeight: options.fromHeight ?? 1,
+    fromHeight: 1,
     documents: [await entry('requirements.pdf', options.requirements ?? REQUIREMENTS)],
   };
   const opening: Opening<RoundManifest> = { manifest, salt: testSecret(options.salt ?? 2) };

@@ -7,8 +7,8 @@ import { utcTime } from '../protocol/verify.ts';
 import type { CheckStatus, Provenance, Report } from '../protocol/verify.ts';
 
 /**
- * Verification reports as a PDF file. The document is created where the check ran, in the
- * browser or on the command line, so no server can put words into it.
+ * Verification reports as a PDF file. The document is created where the check ran: in the browser,
+ * with blocks that a Qalyp server has read, or on the command line without one. It says which.
  */
 
 const PAGE = { width: 595.28, height: 841.89 };
@@ -22,7 +22,6 @@ const INK_2 = rgb(0.243, 0.282, 0.267);
 const INK_3 = rgb(0.353, 0.396, 0.38);
 const RULE = rgb(0.827, 0.859, 0.847);
 const PILOT = rgb(0.737, 0.776, 0.761);
-const GOLD = rgb(0.678, 0.455, 0);
 const PASS = rgb(0, 0.408, 0.29);
 const FAIL = rgb(0.769, 0.153, 0.059);
 const WAIT = rgb(0.478, 0.322, 0);
@@ -49,6 +48,9 @@ const SOURCE_NAMES: { [P in Provenance]: string } = {
   zcash: 'Read from Zcash',
   server: 'Reported by Qalyp server',
 };
+type Reader = Report['evidence']['reader'];
+const sourceName = (from: Provenance, reader: Reader): string =>
+  from === 'zcash' && reader === 'server' ? 'Zcash, read by Qalyp server' : SOURCE_NAMES[from];
 const STANDING: { [S in Report['subject']['history'][number]['standing']]: string } = {
   effective: 'Counts',
   superseded: 'Replaced',
@@ -168,7 +170,12 @@ function drawReport(sheet: Sheet, { report, invitedAs }: RoundReport): void {
 
   if (seals.recorded) {
     sheet.gap(22);
-    drawSeals(sheet, seals.recorded, seals.recomputed, evidence.height !== null);
+    drawSeals(
+      sheet,
+      seals.recorded,
+      seals.recomputed,
+      sourceName(evidence.height === null ? 'receipt' : 'zcash', evidence.reader),
+    );
   }
 
   sheet.gap(20);
@@ -178,7 +185,7 @@ function drawReport(sheet: Sheet, { report, invitedAs }: RoundReport): void {
       [
         { text: check.title, x: 18, width: 130, font: 'bold' },
         { text: check.summary, x: 156, width: WIDTH - 156 - 136, color: INK_2 },
-        { text: SOURCE_NAMES[check.from], x: WIDTH - 122, width: 122, size: 9, color: INK_3 },
+        { text: sourceName(check.from, evidence.reader), x: WIDTH - 122, width: 122, size: 9, color: INK_3 },
       ],
       (y) => sheet.mark(check.status, 5, y + 3.4),
     );
@@ -200,7 +207,7 @@ function drawReport(sheet: Sheet, { report, invitedAs }: RoundReport): void {
             font: fact.kind === 'hash' || fact.kind === 'txid' ? 'mono' : 'regular',
             color: differs ? FAIL : INK,
           },
-          { text: SOURCE_NAMES[fact.from], x: WIDTH - 122, width: 122, size: 9, color: INK_3 },
+          { text: sourceName(fact.from, evidence.reader), x: WIDTH - 122, width: 122, size: 9, color: INK_3 },
         ],
         undefined,
         5,
@@ -236,11 +243,11 @@ function evidenceText({ evidence }: Report): string {
   const when = utcTime(Math.floor(new Date(evidence.observedAt).getTime() / 1000));
   const tip = `Zcash testnet up to block ${evidence.tipHeight.toLocaleString('en-US')}`;
   return evidence.source === 'live'
-    ? `${tip}, read at ${when}`
+    ? `${tip}, read ${evidence.reader === 'server' ? 'by a Qalyp server ' : ''}at ${when}`
     : `${tip}, saved at ${when} because the network was not available`;
 }
 
-function drawSeals(sheet: Sheet, recorded: string, recomputed: string | null, inChain: boolean): void {
+function drawSeals(sheet: Sheet, recorded: string, recomputed: string | null, source: string): void {
   const side = 128;
   const second = side + 64;
   const different = recomputed ? countDifferences(recorded, recomputed) : null;
@@ -253,7 +260,12 @@ function drawSeals(sheet: Sheet, recorded: string, recomputed: string | null, in
   sheet.gap(side + 8);
   sheet.columns(
     [
-      { text: inChain ? 'Recorded seal' : 'Seal in the receipt', x: 0, width: side + 40, font: 'bold' },
+      {
+        text: source === SOURCE_NAMES.receipt ? 'Seal in the receipt' : 'Recorded seal',
+        x: 0,
+        width: side + 40,
+        font: 'bold',
+      },
       { text: 'Seal of these files', x: second, width: WIDTH - second, font: 'bold' },
     ],
     undefined,
@@ -261,7 +273,7 @@ function drawSeals(sheet: Sheet, recorded: string, recomputed: string | null, in
   );
   sheet.columns(
     [
-      { text: SOURCE_NAMES[inChain ? 'zcash' : 'receipt'], x: 0, width: side + 40, color: INK_3, size: 9 },
+      { text: source, x: 0, width: side + 40, color: INK_3, size: 9 },
       {
         text:
           different === null

@@ -284,11 +284,21 @@ export class Store {
     return this.#all(`SELECT ${ROUND_COLUMNS} FROM rounds WHERE commitment IS NOT NULL ORDER BY created_at`);
   }
 
+  /** Rounds without a payment. One that closed without its record on Zcash did not take place. */
   countFreeRounds(workspaceId: string): number {
     return this.#get<{ count: number }>(
-      'SELECT COUNT(*) AS count FROM rounds WHERE workspace_id = ? AND commitment IS NOT NULL AND order_id IS NULL',
+      `SELECT COUNT(*) AS count FROM rounds WHERE workspace_id = ? AND commitment IS NOT NULL AND order_id IS NULL
+       AND (sealed_height IS NOT NULL OR closed_height IS NULL)`,
       workspaceId,
     )!.count;
+  }
+
+  /** Gives the payment for a round back that did not take place. It can be used for another one. */
+  refundRound(roundId: string): void {
+    this.transaction(() => {
+      this.#run('UPDATE orders SET used_at = NULL WHERE id = (SELECT order_id FROM rounds WHERE id = ?)', roundId);
+      this.#run('UPDATE rounds SET order_id = NULL WHERE id = ?', roundId);
+    });
   }
 
   setRecordAddress(roundId: string, address: string): void {
@@ -332,7 +342,6 @@ export class Store {
     this.#run('UPDATE rounds SET closed_height = ? WHERE id = ? AND closed_height IS NULL', height, roundId);
   }
 
-  /** Removes drafts that were never sealed, so their accounts can be used again. */
   /** Keeps only the newest drafts. A draft lives for seconds, between its creation and its seal. */
   deleteDrafts(olderThan: number, keep: number): void {
     this.#run(

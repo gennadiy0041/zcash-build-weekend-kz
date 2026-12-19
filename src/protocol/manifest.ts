@@ -18,6 +18,17 @@ export const LIMITS = {
 
 /** 32 bytes in unpadded base64url. */
 export const key32 = z.string().refine((text) => isBase64url(text, 32), 'Expected 32 bytes in base64url');
+
+/**
+ * Characters that nobody sees but that change what is shown: control codes, which can clear a
+ * terminal, and marks that reverse the direction of text. A receipt is written by the party that
+ * is being checked, so its names must not be able to repaint the result.
+ */
+const HIDDEN = /[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu;
+
+/** A name as a person means it. Copied text often brings invisible marks along. */
+export const cleanLabel = (text: string): string => text.replace(HIDDEN, '').trim();
+
 /** Canonical JSON cannot represent half of a surrogate pair. */
 const label = (max: number) =>
   z
@@ -25,7 +36,8 @@ const label = (max: number) =>
     .trim()
     .min(1)
     .max(max)
-    .refine((text) => text.isWellFormed(), 'Expected valid Unicode text');
+    .refine((text) => text.isWellFormed(), 'Expected valid Unicode text')
+    .refine((text) => cleanLabel(text) === text, 'Expected text without hidden characters');
 
 export const fileName = label(LIMITS.fileName);
 

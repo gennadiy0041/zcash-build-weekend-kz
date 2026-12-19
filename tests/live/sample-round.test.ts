@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { LightClient } from '@zcashlabs/zcash.js';
 import type { RoundReceipt } from '../../src/protocol/receipt.ts';
+import { FIRST_BLOCK } from '../../src/protocol/records.ts';
 import type { Evidence } from '../../src/protocol/records.ts';
 import { evidenceFromProofs, proofsOf, verify } from '../../src/protocol/verify.ts';
 import type { PublicTransaction } from '../../src/protocol/verify.ts';
@@ -19,7 +20,8 @@ beforeAll(async () => {
   light = await connect(config.lightwalletdUrl, config.network);
   await assertExpectedChain(light);
   const { auditKey, opening } = sample.receipt('round') as RoundReceipt;
-  evidence = await readRound(light, auditKey!, opening.manifest, sample.index.lastBlock);
+  const { recordAddress } = opening.manifest;
+  evidence = await readRound(light, auditKey!, { recordAddress, fromHeight: FIRST_BLOCK }, sample.index.lastBlock);
 }, 120_000);
 
 describe('Zcash testnet, read now', () => {

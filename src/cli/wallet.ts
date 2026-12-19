@@ -8,6 +8,7 @@ import { SpendingWallet } from '../server/chain/spending-wallet.ts';
 import { connect } from '../server/chain/wallets.ts';
 import { loadConfig } from '../server/config.ts';
 import { Keystore } from '../server/keystore.ts';
+import { explainErrors } from './explain-errors.ts';
 
 const USAGE = `Testnet wallet
 
@@ -19,14 +20,18 @@ const USAGE = `Testnet wallet
 
 The server pays for sponsored records from the wallet named "relay".`;
 
+explainErrors();
 const [name, command, ...args] = process.argv.slice(2);
-if (!name || !command) {
+if (!name || !command || !['create', 'status', 'send', 'pay', 'split'].includes(command)) {
   console.log(USAGE);
-  process.exit(name ? 1 : 0);
+  process.exit(name ? 2 : 0);
 }
 
 const config = loadConfig();
 const keystore = new Keystore(config.dataDir);
+if (command !== 'create' && !keystore.hasWallet(name)) {
+  throw new Error(`There is no wallet called ${name}. Create it with: npm run wallet -- ${name} create`);
+}
 const light = await connect(config.lightwalletdUrl, config.network);
 
 if (command === 'create') {
@@ -67,8 +72,6 @@ try {
       randomUUID(),
     );
     console.log(`Broadcast   ${txid}`);
-  } else {
-    throw new Error(USAGE);
   }
   await sleep(0);
 } finally {

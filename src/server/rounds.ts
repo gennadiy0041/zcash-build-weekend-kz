@@ -16,6 +16,7 @@ import type {
   SealView,
 } from '../shared/api.ts';
 import type { Billing } from './billing.ts';
+import { CLOSING_DEPTH } from './chain/clock.ts';
 import type { ChainReader } from './chain/reader.ts';
 import type { AccountLedger, Registry } from './keystore.ts';
 import { roundAccount } from './monitor.ts';
@@ -102,7 +103,10 @@ export class Rounds {
         if (roundRecord?.height && !foreignRound) this.#store.markSealed(round.id, roundRecord.height);
       }
       if (this.#phase(round) !== 'closed') continue;
-      if (round.closed_height === null) this.#store.markClosed(round.id, clock.height);
+      if (round.closed_height === null) this.#store.markClosed(round.id, clock.height - CLOSING_DEPTH);
+      // Without its record on Zcash the round did not take place, so nobody pays for it.
+      const took = round.sealed_height !== null || this.#inbox(round).roundRecord !== null;
+      if (!took && round.order_id !== null && this.#isRead(round)) this.#store.refundRound(round.id);
       this.#deleteReplacedProposals(round);
     }
   }
@@ -534,7 +538,7 @@ export class Rounds {
 
   #phase(round: LiveRound): Phase {
     const { clock } = this.#monitor;
-    if (round.closed_height !== null || (clock && clock.medianTime >= round.deadline)) return 'closed';
+    if (round.closed_height !== null || (clock && clock.settledTime >= round.deadline)) return 'closed';
     return this.#now() >= round.deadline ? 'closing' : 'open';
   }
 
@@ -613,8 +617,8 @@ export class Rounds {
   }
 
   #inbox(round: LiveRound): Inbox {
-    const { commitment, deadline, buyer_key: buyerKey, from_height: fromHeight } = round;
-    return readInbox(this.#evidence(round), { commitment, deadline, buyerKey, fromHeight });
+    const { commitment, deadline, buyer_key: buyerKey } = round;
+    return readInbox(this.#evidence(round), { commitment, deadline, buyerKey });
   }
 
   /** Commitment of the bid that counts for an invitation, or `null`. */

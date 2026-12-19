@@ -13,7 +13,7 @@ import {
 } from '../protocol/envelope.ts';
 import type { Package } from '../protocol/envelope.ts';
 import { invitationKeys, newSecret, tokenHash, workspaceKeys } from '../protocol/keys.ts';
-import { key32, PROTOCOL, roundManifestSchema, roundOpeningSchema } from '../protocol/manifest.ts';
+import { cleanLabel, key32, PROTOCOL, roundManifestSchema, roundOpeningSchema } from '../protocol/manifest.ts';
 import type { Opening, RoundManifest } from '../protocol/manifest.ts';
 import { signRecord } from '../protocol/memo.ts';
 import { checkReceipt, makeRoundReceipt, receiptSchema } from '../protocol/receipt.ts';
@@ -77,9 +77,9 @@ export class Buyer {
       protocol: PROTOCOL,
       kind: 'round',
       network: 'testnet',
-      title: input.title,
+      title: cleanLabel(input.title),
       buyer: {
-        name: input.buyerName,
+        name: cleanLabel(input.buyerName),
         signingKey: signing.publicKey,
         sealingKey: await sealingPublicKey(this.#keys.sealingSeed),
       },

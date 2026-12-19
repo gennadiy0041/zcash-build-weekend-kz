@@ -5,7 +5,7 @@ import { parseMemo } from '../protocol/memo.ts';
 import { parseReceipt } from '../protocol/receipt.ts';
 import type { RoundManifest } from '../protocol/manifest.ts';
 import type { BidReceipt, Receipt, RoundReceipt } from '../protocol/receipt.ts';
-import { readInbox, termsOf } from '../protocol/records.ts';
+import { FIRST_BLOCK, readInbox, termsOf } from '../protocol/records.ts';
 import type { Evidence } from '../protocol/records.ts';
 import type { DemoRound, EvidenceResponse } from '../shared/api.ts';
 import type { Logger } from './logger.ts';
@@ -94,7 +94,7 @@ export class Demo {
   refresh(): Promise<void> {
     const { auditKey, opening } = this.#round.round.receipt;
     if (!auditKey) return Promise.resolve();
-    this.#reading ??= this.#read(auditKey, opening.manifest, this.#lastBlock)
+    this.#reading ??= this.#read(auditKey, { ...opening.manifest, fromHeight: FIRST_BLOCK }, this.#lastBlock)
       .then((evidence) => {
         this.#evidence = evidence;
       })

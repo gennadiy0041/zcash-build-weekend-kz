@@ -22,9 +22,10 @@ function chainOf(times: readonly number[]) {
 }
 
 describe('the clock of the chain', () => {
-  it('is the median of the newest 11 blocks', async () => {
+  it('is the median of 11 blocks with at least 10 confirmations', async () => {
     const { light } = chainOf(Array.from({ length: 40 }, (_, index) => START + index * 25));
-    expect(await readClock(light)).toEqual({ height: 40, blockTime: START + 39 * 25, medianTime: START + 34 * 25 });
+    // Block 31 has 10 confirmations. The median of the blocks 21 to 31 is the time of block 26.
+    expect(await readClock(light)).toEqual({ height: 40, blockTime: START + 39 * 25, settledTime: START + 25 * 25 });
   });
 
   it('finds the block that closed a round without reading all of them', async () => {
@@ -39,8 +40,10 @@ describe('the clock of the chain', () => {
     expect(read.blocks).toBeLessThan(200);
   });
 
-  it('knows that a round is still open', async () => {
-    const { light } = chainOf(Array.from({ length: 40 }, (_, index) => START + index * 25));
-    expect(await closingHeight(light, START + 39 * 25, 5)).toBeNull();
+  it('keeps a round open until its closing block has 10 confirmations', async () => {
+    const times = Array.from({ length: 40 }, (_, index) => START + index * 25);
+    const deadline = START + 25 * 25;
+    expect(await closingHeight(chainOf(times.slice(0, 39)).light, deadline, 5)).toBeNull();
+    expect(await closingHeight(chainOf(times).light, deadline, 5)).toBe(31);
   });
 });

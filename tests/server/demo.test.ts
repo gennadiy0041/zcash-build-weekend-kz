@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FIRST_BLOCK } from '../../src/protocol/records.ts';
 import type { Evidence } from '../../src/protocol/records.ts';
 import { Demo } from '../../src/server/demo.ts';
 import { silentLogger as log } from '../../src/server/logger.ts';
@@ -50,7 +51,7 @@ describe('sample round', () => {
     expect(demo.view().evidence.source).toBe('snapshot');
     await demo.refresh();
     expect(demo.view().evidence.source).toBe('live');
-    expect(asked[0]).toEqual([auditKey, round.opening.manifest, 4_762_010]);
+    expect(asked[0]).toEqual([auditKey, { ...round.opening.manifest, fromHeight: FIRST_BLOCK }, 4_762_010]);
   });
 
   it('keeps the saved evidence when the network does not answer', async () => {

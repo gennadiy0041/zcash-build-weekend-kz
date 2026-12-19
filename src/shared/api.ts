@@ -147,7 +147,8 @@ export type ServerStatus = {
     state: 'starting' | 'ready' | 'offline';
     height: number | null;
     blockTime: number | null;
-    medianTime: number | null;
+    /** Rounds with a deadline up to this moment are closed for good. */
+    settledTime: number | null;
     readAt: string | null;
   };
   /** Whether the server can send and pay for records right now. */

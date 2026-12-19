@@ -128,7 +128,7 @@ export class OverpayAssistant implements Assistant {
   readonly maxCents: number;
   readonly #client: Client;
 
-  constructor(config: NonNullable<Config['overpay']>) {
+  constructor(config: Omit<NonNullable<Config['overpay']>, 'dailyReviews'>) {
     this.model = config.model;
     this.maxCents = config.maxCents;
     this.#client = new Client({ baseUrl: config.url, token: config.token });
@@ -252,12 +252,29 @@ export class Reviews {
   readonly #log: Logger;
   readonly #attempts = new Map<string, Running>();
   readonly #limit = new RateLimiter(ATTEMPTS_PER_DAY, DAY_MS);
+  /** Test coins are free, but every call costs real credits. So all visitors together have a limit. */
+  readonly #budget: RateLimiter;
 
-  constructor(dependencies: { store: Store; assistant: Assistant; log: Logger }) {
+  constructor(dependencies: { store: Store; assistant: Assistant; log: Logger; perDay?: number }) {
     this.#store = dependencies.store;
     this.#assistant = dependencies.assistant;
     this.#log = dependencies.log;
+    this.#budget = new RateLimiter(dependencies.perDay ?? Infinity, DAY_MS);
     this.#store.releaseInterruptedReviews();
+  }
+
+  /** Nobody should pay for a review that the server will not buy today. */
+  requireBudget(): void {
+    if (!this.#assistant.available) {
+      throw new Problem(503, 'assistant-off', 'The assistant is not set up on this server.');
+    }
+    if (this.#budget.remaining('all') === 0) {
+      throw new Problem(
+        503,
+        'assistant-busy',
+        'This server has bought enough reviews for today. A payment stays valid, so come back tomorrow.',
+      );
+    }
   }
 
   /** Deletes answers that are older than a day. The server calls this regularly. */
@@ -266,11 +283,9 @@ export class Reviews {
   }
 
   start(workspaceId: string, orderId: string, text: string): ReviewResponse {
-    if (!this.#assistant.available) {
-      throw new Problem(503, 'assistant-off', 'The assistant is not set up on this server.');
-    }
     const order = this.#own(workspaceId, orderId);
     if (order.result || this.#attempts.get(orderId)?.status === 'running') return this.get(workspaceId, orderId);
+    this.requireBudget();
     if (order.paid_at !== null && !this.#limit.allow(orderId)) {
       throw new Problem(
         429,
@@ -282,6 +297,7 @@ export class Reviews {
       throw new Problem(402, 'order-not-paid', 'This review is not paid yet or was already used.');
     }
     this.#attempts.set(orderId, { status: 'running', problem: null });
+    this.#budget.allow('all');
     void this.#run(orderId, text);
     return this.get(workspaceId, orderId);
   }

@@ -95,6 +95,8 @@ export type Report = {
   seals: { recorded: string; recomputed: string | null };
   evidence: {
     network: 'testnet';
+    /** Who read the blocks: this device, or a server that could report something else. */
+    reader: 'device' | 'server';
     source: Evidence['source'];
     scope: Evidence['scope'];
     observedAt: string;
@@ -117,6 +119,10 @@ export type VerifyInput = {
   transaction?: Uint8Array;
   /** Whether the signing key accepted an invitation, when the server reported it. */
   signer?: 'invited' | 'not-invited';
+  /** Who supplied the evidence. This device, unless somebody else is named. */
+  reader?: 'device' | 'server';
+  /** Fingerprint of the buyer's key from another source, for example from the call for bids. */
+  buyerFingerprint?: string;
   now?: Date;
 };
 
@@ -133,6 +139,9 @@ export const LIMITS_OF_PROOF = [
 const SINGLE_RECORD_LIMIT =
   'Only the records named in this receipt were opened. Whether the same party sealed other versions can be seen with the audit key of the round.';
 
+const SERVER_LIMIT =
+  'A Qalyp server read the blocks for this result. Compare one block with a second source, or run the command line verifier, which needs no Qalyp server.';
+
 export const RECEIPT_PROBLEMS: { [K in ReceiptProblem]: string } = {
   unreadable: 'This file is not valid JSON.',
   'not-a-receipt': 'This file is not a Qalyp Proof receipt.',
@@ -148,7 +157,7 @@ const ROUND_VERDICTS: { [K in VerdictCode]: [title: string, summary: string] } =
     'Sealed on time',
     'These are the exact requirements that the buyer sealed. Whether the buyer sealed another version cannot be seen with a delivery proof.',
   ],
-  changed: ['Changed after sealing', 'At least one file is not the file that the buyer sealed.'],
+  changed: ['Does not match the seal', 'At least one file is not the file that the buyer sealed.'],
   late: ['Sealed after the deadline', 'The files are unchanged, but the requirements were sealed after the deadline.'],
   superseded: ['Replaced', 'A later record replaced this one.'],
   conflict: [
@@ -179,11 +188,15 @@ const BID_VERDICTS: { [K in VerdictCode]: [title: string, summary: string] } = {
     'Sealed on time',
     'This exact proposal was sealed before the deadline. Whether the supplier replaced it later cannot be seen with a delivery proof.',
   ],
-  changed: ['Changed after sealing', 'At least one file is not the file that the supplier sealed.'],
+  changed: ['Does not match the seal', 'At least one file is not the file that the supplier sealed.'],
   late: ['Sealed after the deadline', 'The files are unchanged, but the record reached Zcash too late.'],
   superseded: [
     'Replaced by a later bid',
     'The supplier sealed a newer version before the deadline. The newer one counts.',
+  ],
+  conflict: [
+    'Conflicting versions',
+    'The buyer had sealed this round with other terms before the version that this bid answers.',
   ],
   missing: ['No record on Zcash', 'The round has no record with this seal, so it does not count as a bid.'],
   'wrong-key': ['Signed by an unexpected key', 'The record was not signed by the key that accepted the invitation.'],
@@ -193,8 +206,9 @@ const BID_VERDICTS: { [K in VerdictCode]: [title: string, summary: string] } = {
 function summaryOf(
   code: VerdictCode,
   kind: Receipt['kind'],
-  found: { own: boolean; foreignRound: boolean; files: CheckStatus },
+  found: { own: boolean; foreignRound: boolean; files: CheckStatus; identity: string },
 ): string {
+  if (code === 'wrong-key' && found.identity === OTHER_BUYER) return OTHER_BUYER;
   if (code === 'unsealed-terms' && found.foreignRound) {
     return 'Another key sealed a round at this address first, so these are not the terms of that round.';
   }
@@ -223,7 +237,7 @@ export function verify(input: VerifyInput): Report {
     record.kind === 'round'
       ? roundDeadlineCheck(own, inbox, terms.deadline)
       : bidDeadlineCheck(own as RankedBid | null, history, inbox, terms.deadline);
-  const identity = identityCheck(record, own !== null, terms.buyerKey, input.signer);
+  const identity = identityCheck(record, own !== null, terms.buyerKey, input);
 
   const code = decide({
     integrity,
@@ -235,13 +249,14 @@ export function verify(input: VerifyInput): Report {
     termsSealed: inbox.roundRecord !== null && inbox.foreignRound === null,
     termsSettled: confirmations(inbox.roundRecord?.height ?? null, evidence.tipHeight) >= SETTLED_CONFIRMATIONS,
     superseded: own !== null && 'standing' in own && own.standing === 'superseded',
-    conflict: record.kind === 'round' && inbox.conflictingRounds.length > 0,
+    conflict: record.kind === 'round' ? inbox.conflictingRounds.length > 0 : inbox.reopened,
   });
   const [title] = (record.kind === 'round' ? ROUND_VERDICTS : BID_VERDICTS)[code];
   const summary = summaryOf(code, record.kind, {
     own: own !== null,
     foreignRound: inbox.foreignRound !== null,
     files: integrity.status,
+    identity: identity.summary,
   });
 
   return {
@@ -270,6 +285,7 @@ export function verify(input: VerifyInput): Report {
     seals: { recorded: record.commitment, recomputed: sealOf(receipt, documents) },
     evidence: {
       network: evidence.network,
+      reader: input.reader ?? 'device',
       source: evidence.source,
       scope: evidence.scope,
       observedAt: evidence.observedAt,
@@ -280,7 +296,11 @@ export function verify(input: VerifyInput): Report {
       confirmations: confirmations(own?.height ?? null, evidence.tipHeight),
       memo: receipt.memo,
     },
-    limits: evidence.scope === 'record' ? [SINGLE_RECORD_LIMIT, ...LIMITS_OF_PROOF] : [...LIMITS_OF_PROOF],
+    limits: [
+      ...(evidence.scope === 'record' ? [SINGLE_RECORD_LIMIT] : []),
+      ...(input.reader === 'server' ? [SERVER_LIMIT] : []),
+      ...LIMITS_OF_PROOF,
+    ],
   };
 }
 
@@ -321,9 +341,9 @@ function decide(results: {
   if (results.inclusion.status === 'fail') return results.scope === 'inbox' ? 'missing' : 'unproven';
   if (results.identity.status === 'fail') return 'wrong-key';
   if (!results.termsSealed) return 'unsealed-terms';
+  if (results.conflict) return 'conflict';
   if (results.deadline.status === 'fail') return 'late';
   if (results.superseded) return 'superseded';
-  if (results.conflict) return 'conflict';
   if (!results.termsSettled || results.inclusion.status === 'pending' || results.deadline.status === 'pending')
     return 'confirming';
   if (results.integrity.status === 'unknown') return 'incomplete';
@@ -570,7 +590,7 @@ const withoutBlockTime = (own: Located<Record> | null): Pick<Check, 'status' | '
 
 function bidDeadlineCheck(own: RankedBid | null, history: RankedBid[], inbox: Inbox, deadline: number): Check {
   const base = { id: 'deadline' as const, title: 'Deadline compliance', from: 'zcash' as const };
-  const { roundRecord, conflictingRounds, foreignRound } = inbox;
+  const { roundRecord, conflictingRounds, reopened, foreignRound } = inbox;
   const deadlineFact: Fact = { label: 'Deadline', value: utcTime(deadline), from: 'receipt', kind: 'time' };
   if (!own || own.blockTime === null) return { ...base, ...withoutBlockTime(own), facts: [deadlineFact] };
   const blockTime: Fact = { label: 'Block time', value: utcTime(own.blockTime), from: 'zcash', kind: 'time' };
@@ -615,6 +635,14 @@ function bidDeadlineCheck(own: RankedBid | null, history: RankedBid[], inbox: In
       ...base,
       status: 'note',
       summary: 'On time, but the supplier sealed a newer bid before the deadline.',
+      facts,
+    };
+  }
+  if (reopened) {
+    return {
+      ...base,
+      status: 'fail',
+      summary: `Sealed ${duration(margin)} before this deadline, but the buyer had sealed another one before.`,
       facts,
     };
   }
@@ -685,10 +713,15 @@ function roundDeadlineCheck(own: Located<Record> | null, inbox: Inbox, deadline:
   };
 }
 
-const COMPARE_KEYS = 'Nobody has verified the names, so compare the keys.';
+const OTHER_BUYER = 'The round behind this receipt was sealed with another buyer key than the one that you entered.';
 
 /** A matching key never gets a plain pass, because nobody has verified who holds it. */
-function identityCheck(record: Record, recorded: boolean, buyerKey: string, signer: VerifyInput['signer']): Check {
+function identityCheck(
+  record: Record,
+  recorded: boolean,
+  buyerKey: string,
+  { signer, buyerFingerprint }: VerifyInput,
+): Check {
   const base = { id: 'identity' as const, title: 'Identity', from: 'device' as const };
   const role = record.kind === 'round' ? 'buyer' : 'supplier';
   const facts: Fact[] = [
@@ -697,6 +730,19 @@ function identityCheck(record: Record, recorded: boolean, buyerKey: string, sign
   ];
   if (role === 'supplier') facts.push({ label: 'Key of the buyer', value: fingerprint(buyerKey), from: 'receipt' });
   const legal: Fact = { label: 'Legal identity', value: 'Not verified by Qalyp', from: 'server' };
+  let advice = 'Nobody has verified the names, so compare the keys.';
+  if (buyerFingerprint !== undefined) {
+    const same = buyerFingerprint === fingerprint(buyerKey);
+    facts.push({
+      label: 'Buyer key to compare with',
+      value: buyerFingerprint,
+      from: 'device',
+      compared: true,
+      state: same ? 'match' : 'differ',
+    });
+    if (!same) return { ...base, status: 'fail', summary: OTHER_BUYER, facts: [...facts, legal] };
+    advice = 'The key of the buyer is the one that you entered. Nobody has verified the names.';
+  }
   if (record.kind === 'bid' && record.key === buyerKey) {
     facts.push({ label: 'Same key as the buyer', value: 'Yes', from: 'device', state: 'differ' }, legal);
     return {
@@ -720,7 +766,7 @@ function identityCheck(record: Record, recorded: boolean, buyerKey: string, sign
       ...base,
       from: 'server',
       status: 'note',
-      summary: `Signed by the key that accepted the invitation. ${COMPARE_KEYS}`,
+      summary: `Signed by the key that accepted the invitation. ${advice}`,
       facts,
     };
   }
@@ -729,7 +775,7 @@ function identityCheck(record: Record, recorded: boolean, buyerKey: string, sign
   return {
     ...base,
     status: 'note',
-    summary: `Signed by the ${role} key in the receipt. ${COMPARE_KEYS}`,
+    summary: `Signed by the ${role} key in the receipt. ${advice}`,
     facts,
   };
 }
@@ -779,6 +825,7 @@ function alteredReceipt(input: VerifyInput, problem: ReceiptProblem): Report {
     seals: { recorded: '', recomputed: null },
     evidence: {
       network: evidence.network,
+      reader: input.reader ?? 'device',
       source: evidence.source,
       scope: evidence.scope,
       observedAt: evidence.observedAt,

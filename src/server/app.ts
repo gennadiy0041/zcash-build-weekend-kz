@@ -113,6 +113,9 @@ export function createApp(services: Services): Hono<Env> {
     if (error instanceof z.ZodError) {
       return problem(c, new Problem(422, 'invalid-request', 'The request has missing or unexpected fields.'));
     }
+    if (error instanceof SyntaxError) {
+      return problem(c, new Problem(400, 'invalid-json', 'The request is not valid JSON.'));
+    }
     log.warn('Request failed', error);
     return problem(c, new Problem(500, 'internal', 'Something went wrong on the server. Try again.'));
   });
@@ -170,7 +173,7 @@ export function createApp(services: Services): Hono<Env> {
         state: monitor.state,
         height: clock?.height ?? null,
         blockTime: clock?.blockTime ?? null,
-        medianTime: clock?.medianTime ?? null,
+        settledTime: clock?.settledTime ?? null,
         readAt: monitor.lastRead?.toISOString() ?? null,
       },
       // No balance and no number of coins: whoever watched them could tell when a bid is sealed.
@@ -286,9 +289,11 @@ export function createApp(services: Services): Hono<Env> {
 
   api.get('/orders', asBuyer, (c) => c.json(billing.orders(c.get('workspace'))));
 
-  api.post('/orders', asBuyer, limited(12, 60), json, async (c) =>
-    c.json(await billing.createOrder(c.get('workspace'), orderBody.parse(await c.req.json()).product), 201),
-  );
+  api.post('/orders', asBuyer, limited(12, 60), json, async (c) => {
+    const { product } = orderBody.parse(await c.req.json());
+    if (product === 'review') reviews.requireBudget();
+    return c.json(await billing.createOrder(c.get('workspace'), product), 201);
+  });
 
   api.get('/orders/:id', asBuyer, (c) => c.json(billing.order(c.get('workspace'), c.req.param('id'))));
 

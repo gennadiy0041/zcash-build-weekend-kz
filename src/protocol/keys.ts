@@ -67,5 +67,11 @@ export function fingerprint(publicKey: string): string {
   return digest.slice(0, 16).match(/.{4}/g)!.join(' ');
 }
 
+/** A fingerprint that a person typed or pasted, in the usual form. `null` when it is not one. */
+export function parseFingerprint(text: string): string | null {
+  const digits = text.replace(/[\s-]/g, '').toUpperCase();
+  return /^[0-9A-F]{16}$/.test(digits) ? digits.match(/.{4}/g)!.join(' ') : null;
+}
+
 /** The server stores this instead of the token itself. */
 export const tokenHash = (token: string): string => toHex(sha256(utf8(token)));

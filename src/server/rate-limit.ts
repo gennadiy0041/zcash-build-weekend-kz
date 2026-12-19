@@ -17,6 +17,12 @@ export class RateLimiter {
     this.#now = now;
   }
 
+  /** Requests that are left in the current window. */
+  remaining(key: string): number {
+    const over = this.#now() - this.#windowStart >= this.#windowMs;
+    return over ? this.#limit : Math.max(0, this.#limit - (this.#counts.get(key) ?? 0));
+  }
+
   allow(key: string): boolean {
     const now = this.#now();
     if (now - this.#windowStart >= this.#windowMs || this.#counts.size > MAX_KEYS) {

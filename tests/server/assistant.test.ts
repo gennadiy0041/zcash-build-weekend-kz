@@ -132,6 +132,7 @@ describe('paid reviews', () => {
     server = await startServer({
       chain,
       assistant: { available: true, model: 'test/model', maxCents: 25, review: () => answers.shift()!() },
+      dailyReviews: 4,
     });
     token = new Buyer(server.api, testSecret(1), '').token;
   });
@@ -220,6 +221,20 @@ describe('paid reviews', () => {
     }
     await expect(server.api.startReview(token, id, TEXT)).rejects.toMatchObject({ code: 'too-many-attempts' });
     expect((await server.api.order(token, id)).status).toBe('paid');
+  });
+
+  it('sells no more reviews than the server may buy in a day', async () => {
+    const last = await paidOrder();
+    for (let count = 0; count < 4; count += 1) {
+      const id = await paidOrder();
+      answers.push(async () => ({ review: sampleReview, costCents: 1, model: 'm' }));
+      await server.api.startReview(token, id, TEXT);
+      await finished(id);
+    }
+    await expect(server.api.createOrder(token, 'review')).rejects.toMatchObject({ code: 'assistant-busy' });
+    await expect(server.api.startReview(token, last, TEXT)).rejects.toMatchObject({ code: 'assistant-busy' });
+    expect((await server.api.order(token, last)).status).toBe('paid');
+    expect((await server.api.createOrder(token, 'round')).status).toBe('waiting');
   });
 
   it('answers the same order twice without a second charge', async () => {

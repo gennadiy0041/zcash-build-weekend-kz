@@ -171,7 +171,7 @@ Identity never gets more than a note, because nobody has verified which person o
 | --- | --- |
 | Verified | All files are the sealed ones, the record is settled, on time, and the one that counts |
 | Sealed on time | The same, but only delivery proofs were available, so another version would stay unseen |
-| Changed after sealing | A file differs from the sealed one, or was never part of the seal |
+| Does not match the seal | A file differs from the sealed one, or was never part of the seal |
 | Sealed after the deadline | The block of the record is later than the sealed deadline |
 | Replaced by a later bid | The same supplier sealed a newer version in time |
 | Conflicting versions | The buyer sealed more than one version of the round |

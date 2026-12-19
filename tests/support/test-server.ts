@@ -8,13 +8,14 @@ import { createApp } from '../../src/server/app.ts';
 import { assistantOff, Reviews } from '../../src/server/assistant.ts';
 import type { Assistant } from '../../src/server/assistant.ts';
 import { Billing } from '../../src/server/billing.ts';
-import { medianTime } from '../../src/server/chain/clock.ts';
+import { CLOSING_DEPTH, clockOf, MEDIAN_SPAN } from '../../src/server/chain/clock.ts';
 import type { ChainClock } from '../../src/server/chain/clock.ts';
 import { receiverHex } from '../../src/server/chain/reader.ts';
 import type { ChainReader, Received } from '../../src/server/chain/reader.ts';
 import type { Balance, Output } from '../../src/server/chain/spending-wallet.ts';
 import { addressOfViewingKey, deriveViewingKeys } from '../../src/server/chain/wallets.ts';
 import type { AccountLedger, Registry } from '../../src/server/keystore.ts';
+import type { Demo } from '../../src/server/demo.ts';
 import { silentLogger } from '../../src/server/logger.ts';
 import { BILLING_ACCOUNT, Monitor } from '../../src/server/monitor.ts';
 import { Relay } from '../../src/server/relay.ts';
@@ -50,6 +51,7 @@ export async function otherAddress(viewingKey: string, index = 7): Promise<strin
 }
 
 const START = 1_797_690_000;
+const CLOCK_BLOCKS = MEDIAN_SPAN + CLOSING_DEPTH;
 
 type Transaction = { txid: string; outputs: Output[]; height: number | null; index: number; time: number | null };
 
@@ -61,7 +63,8 @@ export class FakeChain {
   time = START;
   height = 4_762_000;
   readonly transactions: Transaction[] = [];
-  #times: number[] = Array.from({ length: 11 }, (_, index) => START - (10 - index) * 25);
+  /** Times of the newest blocks, as many as the clock needs. */
+  #times: number[] = Array.from({ length: CLOCK_BLOCKS }, (_, index) => START - (CLOCK_BLOCKS - 1 - index) * 25);
   #addresses = 0;
 
   /** Adds one block. Its time is the current time unless another one is given. */
@@ -94,11 +97,7 @@ export class FakeChain {
   /** A reader with its own empty cache, like a server that has just started. */
   reader(): ChainReader {
     const accounts = new Map<string, Set<string>>();
-    const clock = (): ChainClock => ({
-      height: this.height,
-      blockTime: this.#times.at(-1)!,
-      medianTime: medianTime(this.#times),
-    });
+    const clock = (): ChainClock => clockOf(this.height, this.#times);
     return {
       watch: async ({ key, viewingKey }) => {
         const own = [await addressOfViewingKey(network, viewingKey), await otherAddress(viewingKey)];
@@ -185,10 +184,12 @@ export async function startServer(options: {
   billing?: boolean;
   assistant?: Assistant;
   dailyRecords?: number;
+  dailyReviews?: number;
   webRoot?: string;
   samplesRoot?: string;
   ledger?: AccountLedger;
   clientAddressHeader?: string;
+  demo?: Demo | null;
 }) {
   const { chain } = options;
   const store = new Store(options.database ?? ':memory:');
@@ -203,7 +204,7 @@ export async function startServer(options: {
   const ledger = options.ledger ?? memoryLedger();
   const rounds = new Rounds({ store, monitor, relay, reader, registry, ledger, billing, now });
   const assistant = options.assistant ?? assistantOff;
-  const reviews = new Reviews({ store, assistant, log });
+  const reviews = new Reviews({ store, assistant, log, perDay: options.dailyReviews ?? Infinity });
   monitor.follow({ key: BILLING_ACCOUNT, viewingKey: registry.billing, fromHeight: 1 });
   rounds.resume();
 
@@ -225,7 +226,7 @@ export async function startServer(options: {
     reviews,
     assistant,
     reader,
-    demo: null,
+    demo: options.demo ?? null,
     log,
     webRoot: options.webRoot ?? null,
     samplesRoot: options.samplesRoot ?? null,

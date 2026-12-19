@@ -35,6 +35,8 @@ const schema = z.object({
   OVERPAY_MODEL: z.string().min(1).default('~anthropic/claude-sonnet-latest'),
   /** Hard ceiling for one AI review, in US cents. */
   OVERPAY_MAX_CENTS: z.coerce.number().int().min(1).max(500).default(25),
+  /** Reviews that the server buys within 24 hours, for everybody together. */
+  OVERPAY_DAILY_REVIEWS: z.coerce.number().int().min(1).default(20),
 });
 
 export type Config = {
@@ -47,7 +49,7 @@ export type Config = {
   billing: boolean;
   relayDailyRecords: number;
   clientAddressHeader: string | null;
-  overpay: { token: string; url: string; model: string; maxCents: number } | null;
+  overpay: { token: string; url: string; model: string; maxCents: number; dailyReviews: number } | null;
 };
 
 /** Reads `.env` in the current folder, if there is one. Variables that are already set win. */
@@ -80,6 +82,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = environment()): Config {
           url: value.OVERPAY_URL,
           model: value.OVERPAY_MODEL,
           maxCents: value.OVERPAY_MAX_CENTS,
+          dailyReviews: value.OVERPAY_DAILY_REVIEWS,
         }
       : null,
   };

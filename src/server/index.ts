@@ -10,6 +10,7 @@ import type { ChainReader } from './chain/reader.ts';
 import { SpendingWallet } from './chain/spending-wallet.ts';
 import { assertExpectedChain, connect } from './chain/wallets.ts';
 import { loadConfig } from './config.ts';
+import type { Config } from './config.ts';
 import { Demo } from './demo.ts';
 import { Keystore } from './keystore.ts';
 import { lazily } from './lazily.ts';
@@ -21,7 +22,7 @@ import type { Payer } from './relay.ts';
 import { Rounds } from './rounds.ts';
 import { Store } from './store.ts';
 
-const config = loadConfig();
+const config = readConfig();
 const keystore = new Keystore(config.dataDir);
 
 if (!keystore.hasRegistry()) {
@@ -46,7 +47,12 @@ const payer = keystore.hasWallet('relay')
 const relay = new Relay({ payer, dailyRecords: config.relayDailyRecords, store, monitor, log });
 const rounds = new Rounds({ store, monitor, relay, reader, registry, ledger: keystore.openLedger(), billing });
 const assistant = config.overpay ? new OverpayAssistant(config.overpay) : assistantOff;
-const reviews = new Reviews({ store, assistant, log });
+const reviews = new Reviews({
+  store,
+  assistant,
+  log,
+  ...(config.overpay ? { perDay: config.overpay.dailyReviews } : {}),
+});
 
 if (config.billing) {
   monitor.follow({ key: BILLING_ACCOUNT, viewingKey: registry.billing, fromHeight: registry.birthday });
@@ -87,7 +93,27 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
   log.info(`Qalyp Proof is ready at ${config.publicUrl}`);
   if (!webRoot) log.info('The web application is not built. Use "npm start", or "npm run dev" for development.');
   if (!config.overpay) log.info('OVERPAY_TOKEN is not set, so the requirements review is switched off.');
+  if (keystore.hasRegistrySeed()) {
+    log.warn(
+      `Move ${keystore.registrySeedPath} to a place that is not connected to this server. It can spend, and nothing here needs it`,
+    );
+  }
 });
+server.on('error', (error: NodeJS.ErrnoException) => {
+  if (error.code !== 'EADDRINUSE') throw error;
+  console.error(`Port ${config.port} is in use. Stop the other program, or set PORT to another number.`);
+  process.exit(1);
+});
+
+/** A wrong setting gets an explanation, and not a stack trace. */
+function readConfig(): Config {
+  try {
+    return loadConfig();
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(1);
+  }
+}
 
 /** The sample round is an extra. Damaged files in its folder must not stop the server. */
 function openDemo(): Demo | null {

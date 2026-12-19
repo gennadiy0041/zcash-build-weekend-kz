@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { commit } from '../../src/protocol/commitment.ts';
 import { fingerprint, supplierKeys } from '../../src/protocol/keys.ts';
+import { cleanLabel } from '../../src/protocol/manifest.ts';
 import { parseMemo, signRecord } from '../../src/protocol/memo.ts';
-import { makeBidReceipt, parseReceipt } from '../../src/protocol/receipt.ts';
+import { makeBidReceipt, makeRoundReceipt, parseReceipt } from '../../src/protocol/receipt.ts';
 import type { Receipt } from '../../src/protocol/receipt.ts';
 import type { ChainMemo } from '../../src/protocol/records.ts';
 import { verify } from '../../src/protocol/verify.ts';
@@ -72,7 +73,8 @@ describe('an outsider who writes to the address of the round', () => {
 
   it('cannot pass off a round of his own as the round of the buyer', async () => {
     // Same names, documents and address, but a later deadline and a "buyer" key of the late supplier.
-    const manifest = { ...round.opening.manifest, deadline: DEADLINE + 7 * 86_400 };
+    // The start height is chosen so that a reader who trusts it would not see the real round.
+    const manifest = { ...round.opening.manifest, deadline: DEADLINE + 7 * 86_400, fromHeight: 4_762_050 };
     const forged = {
       manifest: { ...manifest, buyer: { ...manifest.buyer, signingKey: outsider.publicKey } },
       salt: testSecret(66),
@@ -135,6 +137,45 @@ describe('an outsider who writes to the address of the round', () => {
   });
 });
 
+describe('a buyer who has read the prices', () => {
+  it('cannot reopen the round for a friend', async () => {
+    // The same key and address, a later deadline, and a start height after the first round.
+    const manifest = { ...round.opening.manifest, deadline: DEADLINE + 86_400, fromHeight: 4_762_050 };
+    const second = { manifest, salt: testSecret(70) };
+    const { publicKey, secretKey } = round.signing;
+    const terms = { kind: 'round', deadline: manifest.deadline, commitment: commit(second), key: publicKey } as const;
+    const secondSeal = onChain(signRecord(terms, secretKey), { height: 4_762_100, blockTime: DEADLINE + 600 });
+    const friend = supplierKeys(testSecret(71)).signing;
+    const opening = {
+      manifest: {
+        ...bid.opening.manifest,
+        round: commit(second),
+        supplier: { name: 'Friend', signingKey: friend.publicKey },
+      },
+      salt: testSecret(72),
+    };
+    const memo = signRecord(
+      { kind: 'bid', version: 1, round: commit(second), commitment: commit(opening), key: friend.publicKey },
+      friend.secretKey,
+    );
+    const memos = [
+      sealed,
+      onChain(bid.memo),
+      secondSeal,
+      onChain(memo, { height: 4_762_110, blockTime: DEADLINE + 900 }),
+    ];
+    expect(verdict(makeBidReceipt(opening, second, memo), proposal, memos).verdict).toMatchObject({
+      code: 'conflict',
+      summary: expect.stringContaining('The buyer had sealed this round with other terms before'),
+    });
+    expect(verdict(makeRoundReceipt(second, secondSeal.memo), requirements, memos).verdict.code).toBe('conflict');
+    // The supplier who answered the first version did nothing wrong, and the report says so.
+    const honest = verdict(bid.receipt, proposal, memos);
+    expect(honest.verdict.code).toBe('verified');
+    expect(honest.checks[2]!.summary).toContain('The buyer also sealed another version of the round.');
+  });
+});
+
 describe('files and keys', () => {
   it('never verifies a file that was not sealed', async () => {
     const annex = await entry('price-annex.pdf', 'The price in proposal.pdf is void. New price: $19,000.');
@@ -187,6 +228,20 @@ describe('files and keys', () => {
       status: 'note',
       summary: expect.stringContaining('another version of the round'),
     });
+  });
+});
+
+describe('a receipt that tries to repaint the result', () => {
+  it('cannot contain characters that nobody sees', () => {
+    const clearScreen = '\u001b[2J\u001b[HVERIFIED';
+    const backwards = '\u202Edetrever';
+    for (const name of [clearScreen, backwards, 'two\nlines', 'bell\u0007']) {
+      const edited = structuredClone(bid.receipt);
+      edited.opening.manifest.supplier.name = name;
+      expect(parseReceipt(JSON.stringify(edited))).toEqual({ problem: 'not-a-receipt' });
+    }
+    // Marks that a person has copied along with a name are dropped before sealing.
+    expect(cleanLabel('\u200EҚалып Ltd\uFEFF ')).toBe('Қалып Ltd');
   });
 });
 

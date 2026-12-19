@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -6,10 +6,11 @@ import type { LightClient } from '@zcashlabs/zcash.js';
 import { readFile } from '../client/files.ts';
 import { buildReportPdf } from '../client/report-pdf.ts';
 import { countDifferences } from '../protocol/dots.ts';
-import { fingerprint } from '../protocol/keys.ts';
+import { fingerprint, parseFingerprint } from '../protocol/keys.ts';
+import type { RoundManifest } from '../protocol/manifest.ts';
 import { checkReceipt, parseReceipt } from '../protocol/receipt.ts';
 import type { Receipt } from '../protocol/receipt.ts';
-import { readInbox, SETTLED_CONFIRMATIONS, termsOf } from '../protocol/records.ts';
+import { FIRST_BLOCK, readInbox, SETTLED_CONFIRMATIONS, termsOf } from '../protocol/records.ts';
 import type { BidStanding, Evidence } from '../protocol/records.ts';
 import { duration, evidenceFromProofs, proofsOf, RECEIPT_PROBLEMS, utcTime, verify } from '../protocol/verify.ts';
 import type { CheckStatus, PublicTransaction, Report } from '../protocol/verify.ts';
@@ -18,17 +19,22 @@ import { closingHeight } from '../server/chain/clock.ts';
 import { readTransaction } from '../server/chain/reader.ts';
 import { assertExpectedChain, connect } from '../server/chain/wallets.ts';
 import { loadConfig } from '../server/config.ts';
+import { explainErrors } from './explain-errors.ts';
 
 const USAGE = `Checks a Qalyp Proof receipt against Zcash testnet, without a Qalyp server.
 
   npm run verify -- <receipt.json> <files...>     check files against a receipt
   npm run verify -- <receipt.json> --records      list every record of the round
 
-  --json          print the result as JSON
-  --pdf <file>    also write the report about the files as a PDF
-  --all           with --records: look for late records until today, which can take long
+  --buyer-key <key>  compare the key of the buyer with the one that the buyer has published
+  --proofs-only      leave the audit key unused and open only the records in the receipt
+  --quick            start at the block that the receipt names. This is faster for a later round,
+                     but an earlier round at the same address would stay unseen
+  --all              with --records: look for late records until today, which can take long
+  --pdf <file>       also write the report about the files as a PDF
+  --json             print the result as JSON
 
-The light wallet server is taken from LIGHTWALLETD_URL.
+The light wallet server is taken from LIGHTWALLETD_URL. It sees which transactions are requested.
 Exit code 0 means verified, or sealed on time if only a delivery proof was available. 1 means any
 other result, 2 means that the check could not run.`;
 
@@ -46,6 +52,7 @@ const STANDING: { [S in BidStanding]: string } = {
   unconfirmed: 'not in a block yet',
 };
 
+explainErrors();
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
@@ -53,6 +60,9 @@ const { values, positionals } = parseArgs({
     json: { type: 'boolean', default: false },
     pdf: { type: 'string' },
     all: { type: 'boolean', default: false },
+    quick: { type: 'boolean', default: false },
+    'proofs-only': { type: 'boolean', default: false },
+    'buyer-key': { type: 'string' },
     help: { type: 'boolean', short: 'h', default: false },
   },
 });
@@ -62,19 +72,17 @@ if (values.help || !receiptPath || (values.records && values.pdf)) {
   process.exit(values.help ? 0 : 2);
 }
 
-try {
-  const receipt = parseReceipt(readFileSync(receiptPath, 'utf8'));
-  if ('problem' in receipt) throw new Error(`${receiptPath}: ${RECEIPT_PROBLEMS[receipt.problem]}`);
-  const { lightwalletdUrl, network } = loadConfig();
-  const light = await connect(lightwalletdUrl, network);
-  await assertExpectedChain(light);
-  console.error(`Reading Zcash testnet from ${lightwalletdUrl} ...\n`);
-  process.exitCode = values.records ? await listRecords(light, receipt) : await checkFiles(light, receipt, filePaths);
-} catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 2;
-}
-process.exit();
+const buyerFingerprint = values['buyer-key'] === undefined ? undefined : parseFingerprint(values['buyer-key']);
+
+if (buyerFingerprint === null) throw new Error('--buyer-key needs 16 characters, such as "07B4 A30C DBD5 91E4".');
+for (const path of positionals) if (!existsSync(path)) throw new Error(`There is no file ${path}`);
+const receipt = parseReceipt(readFileSync(receiptPath, 'utf8'));
+if ('problem' in receipt) throw new Error(`${receiptPath}: ${RECEIPT_PROBLEMS[receipt.problem]}`);
+const { lightwalletdUrl, network } = loadConfig();
+const light = await connect(lightwalletdUrl, network);
+await assertExpectedChain(light);
+console.error(`Reading Zcash testnet from ${lightwalletdUrl} ...\n`);
+process.exit(values.records ? await listRecords(light, receipt) : await checkFiles(light, receipt, filePaths));
 
 async function checkFiles(light: LightClient, receipt: Receipt, paths: string[]): Promise<number> {
   const files = await Promise.all(
@@ -83,7 +91,12 @@ async function checkFiles(light: LightClient, receipt: Receipt, paths: string[])
     ),
   );
   const gathered = await gather(light, receipt);
-  const report = verify({ receipt, files: files.map((file) => file.entry), ...gathered });
+  const report = verify({
+    receipt,
+    files: files.map((file) => file.entry),
+    ...gathered,
+    ...(buyerFingerprint ? { buyerFingerprint } : {}),
+  });
   if (values.json) console.log(JSON.stringify(report, null, 2));
   else print(report);
   if (values.pdf) {
@@ -100,11 +113,10 @@ async function gather(light: LightClient, receipt: Receipt): Promise<{ evidence:
     return { evidence: evidenceFromProofs(receipt, new Map(), (await light.getTip()).height) };
   }
   const { delivery } = receipt;
-  const { manifest } = roundOf(receipt);
-  const fits = receipt.auditKey !== null && (await opensAddress(light, receipt.auditKey, manifest.recordAddress));
-  const auditKey = fits ? receipt.auditKey : null;
-  if (receipt.auditKey && !auditKey)
-    console.error('The audit key in this receipt belongs to another address. It is ignored.\n');
+  const given = values['proofs-only'] ? null : receipt.auditKey;
+  const fits = given !== null && (await opensAddress(light, given, roundOf(receipt).manifest.recordAddress));
+  const auditKey = fits ? given : null;
+  if (given && !auditKey) console.error('The audit key in this receipt belongs to another address. It is ignored.\n');
   if (!delivery && !auditKey) {
     throw new Error(
       'This receipt was saved too early. Save it again when the record is in a block, or after the round has closed.',
@@ -131,15 +143,30 @@ async function gather(light: LightClient, receipt: Receipt): Promise<{ evidence:
 async function readUntilClosed(light: LightClient, auditKey: string, receipt: Receipt, own: number): Promise<Evidence> {
   const { manifest } = roundOf(receipt);
   const closed = await closingHeight(light, manifest.deadline, manifest.fromHeight);
-  if (closed === null) return readRound(light, auditKey, manifest);
-  const evidence = await readRound(light, auditKey, manifest, await settledAfter(light, Math.max(closed, own)));
+  if (closed === null) return readInboxOf(light, auditKey, manifest);
+  const evidence = await readInboxOf(light, auditKey, manifest, Math.max(closed, own));
   const found = evidence.memos.some(({ memo }) => memo === receipt.memo);
-  return found ? evidence : readRound(light, auditKey, manifest);
+  return found ? evidence : readInboxOf(light, auditKey, manifest);
 }
 
-/** The block that gives a record in this one enough confirmations, or the newest one. */
-async function settledAfter(light: LightClient, height: number): Promise<number> {
-  return Math.min(height + SETTLED_CONFIRMATIONS, (await light.getTip()).height);
+/**
+ * Reads the address of a round up to a block and its confirmations, or up to the newest block. The
+ * receipt was written by the party that is being checked. So its start height is only a hint, and
+ * the reading begins where the first record of this protocol could be.
+ */
+async function readInboxOf(
+  light: LightClient,
+  auditKey: string,
+  { recordAddress, fromHeight }: RoundManifest,
+  upTo = Infinity,
+): Promise<Evidence> {
+  const { height: tip } = await light.getTip();
+  const first = values.quick ? fromHeight : Math.min(fromHeight, FIRST_BLOCK);
+  const last = Math.min(upTo + SETTLED_CONFIRMATIONS, tip);
+  const blocks = last - first + 1;
+  console.error(`Reading ${blocks.toLocaleString('en-US')} blocks, ${first} to ${last}, with the audit key ...\n`);
+  if (values.quick) console.error('Earlier blocks are not read. A round that was there before would stay unseen.\n');
+  return readRound(light, auditKey, { recordAddress, fromHeight: first }, last);
 }
 
 function roundOf(receipt: Receipt) {
@@ -158,8 +185,7 @@ async function listRecords(light: LightClient, receipt: Receipt): Promise<number
     throw new Error('The audit key in this receipt belongs to another address than the round.');
   }
   const closed = values.all ? null : await closingHeight(light, deadline, round.manifest.fromHeight);
-  const lastBlock = closed === null ? undefined : await settledAfter(light, closed);
-  const evidence = await readRound(light, receipt.auditKey, round.manifest, lastBlock);
+  const evidence = await readInboxOf(light, receipt.auditKey, round.manifest, closed ?? Infinity);
   const inbox = readInbox(evidence, termsOf(round));
   const { roundRecord, conflictingRounds, foreignRound } = inbox;
   const exitCode = roundRecord && !foreignRound ? 0 : 1;
@@ -200,9 +226,7 @@ async function listRecords(light: LightClient, receipt: Receipt): Promise<number
       ].join('  '),
     );
   }
-  console.log(
-    `\nRead with the audit key from block ${round.manifest.fromHeight} to ${evidence.tipHeight}. Other memos at this address: ${inbox.ignored}.`,
-  );
+  console.log(`\nRead up to block ${evidence.tipHeight}. Other memos at this address: ${inbox.ignored}.`);
   if (closed !== null) {
     console.log(
       `The chain closed the round at block ${closed}. Records after that are late. --all looks for them too.`,

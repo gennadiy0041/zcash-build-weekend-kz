@@ -33,11 +33,11 @@ npm run verify -- demo/round/quote-receipt.json demo/documents/modified/proposal
 npm run verify -- demo/round/round-receipt.json --records
 ```
 
-The first command says **VERIFIED**, the second **CHANGED AFTER SEALING**, and the third lists six records, one of them late. All of them read Zcash testnet at that moment. The round, its documents and its receipts are in [`demo`](demo). The organisations are invented, the transactions are real.
+The first command says **VERIFIED**, the second **DOES NOT MATCH THE SEAL**, and the third lists six records, one of them late. All of them read Zcash testnet at that moment. The round, its documents and its receipts are in [`demo`](demo). The organisations are invented, the transactions are real.
 
 The same is on the page "Demonstration" of the application, see [Installation](#4-installation):
 
-![The page Demonstration. The quote with $19,000 has the same name and size as the sealed one, and the result is: Changed after sealing.](docs/images/demonstration.png)
+![The page Demonstration. The quote with $19,000 has the same name and size as the sealed one, and the result is: Does not match the seal.](docs/images/demonstration.png)
 
 ## 1. Team
 
@@ -192,12 +192,12 @@ Open **Demonstration** and try each trick. Every result compares a file with a r
 | Trick | Expected result |
 | --- | --- |
 | Change nothing | Verified |
-| Raise the price, $15,000 to $19,000 | Changed after sealing |
-| Ask for more support, 30 days to 90 days | Changed after sealing |
+| Raise the price, $15,000 to $19,000 | Does not match the seal |
+| Ask for more support, 30 days to 90 days | Does not match the seal |
 | Bid after the deadline | Sealed after the deadline |
 | Show an older version | Replaced by a later bid |
 | Invent a record | No record on Zcash |
-| Use a file of your own | Changed after sealing |
+| Use a file of your own | Does not match the seal |
 
 ### By hand, a complete round of your own (about 15 minutes)
 
@@ -206,7 +206,7 @@ Open **Demonstration** and try each trick. Every result compares a file with a r
 3. **Invite a supplier** and open the link in a second browser or a private window. Accept, add `demo/documents/original/proposal.pdf` and seal. Save the receipt.
 4. Wait for the deadline. The state changes to "Closing", and about three minutes later the chain closes the round.
 5. As the buyer, select the supplier, then **Open and verify the proposal**. Expected: **Verified**. Download the report.
-6. Open **Verify**, drop the receipt and `demo/documents/modified/proposal.pdf`. Expected: **Changed after sealing**.
+6. Open **Verify**, drop the receipt and `demo/documents/modified/proposal.pdf`. Expected: **Does not match the seal**.
 7. Restart the server and repeat step 6. The result is the same, because it is read from the chain.
 
 ### Records of the sample round on testnet

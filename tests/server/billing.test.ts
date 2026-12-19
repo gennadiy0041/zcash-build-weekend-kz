@@ -5,7 +5,7 @@ import { silentLogger } from '../../src/server/logger.ts';
 import { ExchangeRates } from '../../src/server/rates.ts';
 import { testSecret } from '../support/fixtures.ts';
 import { FakeChain, startServer, textFile } from '../support/test-server.ts';
-import type { TestServer } from '../support/test-server.ts';
+import type { FakePayer, TestServer } from '../support/test-server.ts';
 
 let chain: FakeChain;
 let server: TestServer;
@@ -86,13 +86,44 @@ describe('paid rounds', () => {
 
   it('matches payments by address, so customers never get mixed up', async () => {
     const other = new Buyer(server.api, testSecret(2), 'https://proof.example');
-    const mine = await server.api.createOrder(buyer.token, 'review');
-    const theirs = await server.api.createOrder(other.token, 'review');
+    const mine = await server.api.createOrder(buyer.token, 'round');
+    const theirs = await server.api.createOrder(other.token, 'round');
     expect(mine.address).not.toBe(theirs.address);
     await pay(theirs.address, theirs.zatoshis);
     expect((await server.api.order(buyer.token, mine.id)).status).toBe('waiting');
     expect((await server.api.order(other.token, theirs.id)).status).toBe('paid');
     await expect(server.api.order(buyer.token, theirs.id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('gives the payment back when the record never reaches Zcash', async () => {
+    const order = await server.api.createOrder(buyer.token, 'round');
+    await pay(order.address, order.zatoshis);
+    (server.payer as FakePayer).broken = new Error('connection lost');
+    const id = await createRound(order.id);
+    expect((await server.api.order(buyer.token, order.id)).status).toBe('used');
+    chain.pass(2 * 3_600);
+    await server.tick();
+    expect((await buyer.round(id)).seal.progress).toBe('failed');
+    expect((await server.api.order(buyer.token, order.id)).status).toBe('paid');
+
+    (server.payer as FakePayer).broken = null;
+    const next = await createRound(order.id);
+    expect((await buyer.round(next)).invitationLimit).toBe(10);
+    // The failed round is looked at again and again, but it returns the payment only once.
+    await server.tick();
+    expect((await server.api.order(buyer.token, order.id)).status).toBe('used');
+  });
+
+  it('does not count a free round that did not take place', async () => {
+    (server.payer as FakePayer).broken = new Error('connection lost');
+    await createRound();
+    expect(await server.api.allowance(buyer.token)).toEqual({ freeRounds: 0 });
+    chain.pass(2 * 3_600);
+    await server.tick();
+    (server.payer as FakePayer).broken = null;
+    expect(await server.api.allowance(buyer.token)).toEqual({ freeRounds: 1 });
+    await createRound();
+    expect(await server.api.allowance(buyer.token)).toEqual({ freeRounds: 0 });
   });
 
   it('charges nothing when billing is switched off', async () => {

@@ -1,5 +1,6 @@
 import type { DocumentEntry } from '../protocol/manifest.ts';
 import type { Receipt } from '../protocol/receipt.ts';
+import type { Evidence } from '../protocol/records.ts';
 import { evidenceFromProofs, proofsOf, verify } from '../protocol/verify.ts';
 import type { Report } from '../protocol/verify.ts';
 import { ApiError } from './api.ts';
@@ -12,7 +13,13 @@ import type { Api } from './api.ts';
  * A server that does not follow the round can still help when the receipt has delivery proofs:
  * it then only supplies public transactions, and this device opens the disclosed outputs.
  */
-export async function verifyOnline(api: Api, receipt: Receipt, files: readonly DocumentEntry[]): Promise<Report> {
+export async function verifyOnline(
+  api: Api,
+  receipt: Receipt,
+  files: readonly DocumentEntry[],
+  buyerFingerprint: string | null = null,
+): Promise<Report> {
+  const compare = { reader: 'server', ...(buyerFingerprint === null ? {} : { buyerFingerprint }) } as const;
   try {
     const { manifest } = receipt.kind === 'round' ? receipt.opening : receipt.round;
     const response = await api.evidence(receipt.memo, manifest.recordAddress);
@@ -25,16 +32,17 @@ export async function verifyOnline(api: Api, receipt: Receipt, files: readonly D
       files,
       evidence: response.evidence,
       signer: response.signer,
+      ...compare,
       ...(transaction ? { transaction } : {}),
     });
   } catch (error) {
     const noEvidence = error instanceof ApiError && ['unknown-round', 'chain-behind'].includes(error.code);
     if (!noEvidence || !receipt.delivery) throw error;
-    return verifyByProofs(api, receipt, files);
+    return verify({ receipt, files, ...compare, ...(await openProofs(api, receipt)) });
   }
 }
 
-async function verifyByProofs(api: Api, receipt: Receipt, files: readonly DocumentEntry[]): Promise<Report> {
+async function openProofs(api: Api, receipt: Receipt): Promise<{ evidence: Evidence; transaction: Uint8Array }> {
   const found = await Promise.all(
     proofsOf(receipt).map(async ({ txid }) => {
       const [raw, place] = await Promise.all([api.transaction(txid), api.placeOf(txid)]);
@@ -44,10 +52,5 @@ async function verifyByProofs(api: Api, receipt: Receipt, files: readonly Docume
   const transactions = new Map(found.map((transaction) => [transaction.txid, transaction]));
   const tipHeight = Math.max(...found.map((transaction) => transaction.tipHeight));
   const own = transactions.get(receipt.delivery!.txid)!;
-  return verify({
-    receipt,
-    files,
-    evidence: evidenceFromProofs(receipt, transactions, tipHeight),
-    transaction: own.raw,
-  });
+  return { evidence: evidenceFromProofs(receipt, transactions, tipHeight), transaction: own.raw };
 }

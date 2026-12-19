@@ -6,6 +6,7 @@ import { connect, deriveViewingKeys } from '../server/chain/wallets.ts';
 import { loadConfig } from '../server/config.ts';
 import { Keystore } from '../server/keystore.ts';
 import type { SeedFile } from '../server/keystore.ts';
+import { explainErrors } from './explain-errors.ts';
 
 /**
  * Creates the keys of an installation. Existing ones are never replaced.
@@ -13,6 +14,7 @@ import type { SeedFile } from '../server/keystore.ts';
  *   npm run setup                     keys for 128 rounds, and the relay wallet
  *   npm run setup -- --rounds 512     more rounds later. Needs the registry seed again
  */
+explainErrors();
 const { values } = parseArgs({ options: { rounds: { type: 'string' } } });
 
 const config = loadConfig();
