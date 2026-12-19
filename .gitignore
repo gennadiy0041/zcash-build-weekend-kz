@@ -30,3 +30,7 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# local experiments and runtime data
+.spikes/
+.data/

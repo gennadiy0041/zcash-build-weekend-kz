@@ -1,0 +1,78 @@
+import { z } from 'zod';
+
+/**
+ * A manifest is the exact statement a party seals: which documents, in which round, under
+ * which key. The commitment on Zcash covers the whole manifest, not only a file hash.
+ */
+export const PROTOCOL = 'qalyp-proof/1';
+
+export const LIMITS = {
+  documents: 10,
+  /** All documents of one sealed package, in bytes. */
+  packageBytes: 10 * 1024 * 1024,
+  title: 120,
+  party: 80,
+  fileName: 200,
+} as const;
+
+/** 32 bytes in unpadded base64url. */
+export const key32 = z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'Expected 32 bytes in base64url');
+const label = (max: number) => z.string().trim().min(1).max(max);
+
+export const documentSchema = z.strictObject({
+  name: label(LIMITS.fileName),
+  size: z.number().int().nonnegative(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Expected a SHA-256 digest in hex'),
+});
+
+const documents = z
+  .array(documentSchema)
+  .min(1)
+  .max(LIMITS.documents)
+  .refine((list) => new Set(list.map((entry) => entry.name)).size === list.length, {
+    message: 'Each document needs its own file name',
+  });
+
+export const roundManifestSchema = z.strictObject({
+  protocol: z.literal(PROTOCOL),
+  kind: z.literal('round'),
+  network: z.literal('testnet'),
+  title: label(LIMITS.title),
+  buyer: z.strictObject({
+    name: label(LIMITS.party),
+    /** Ed25519 key that signs the round record. */
+    signingKey: key32,
+    /** X25519 key that suppliers encrypt their opened bids to. */
+    sealingKey: key32,
+  }),
+  /** Unix time in seconds. A bid counts when the time of its block is not later than this. */
+  deadline: z.number().int().positive(),
+  /** The round's own shielded address. Every record of the round must arrive here. */
+  recordAddress: z.string().regex(/^utest1[a-z0-9]+$/, 'Expected a testnet unified address'),
+  documents,
+});
+
+export const bidManifestSchema = z.strictObject({
+  protocol: z.literal(PROTOCOL),
+  kind: z.literal('bid'),
+  /** Commitment of the round, so the bid is tied to the exact requirements and deadline. */
+  round: key32,
+  supplier: z.strictObject({
+    name: label(LIMITS.party),
+    signingKey: key32,
+  }),
+  documents,
+});
+
+export type DocumentEntry = z.infer<typeof documentSchema>;
+export type RoundManifest = z.infer<typeof roundManifestSchema>;
+export type BidManifest = z.infer<typeof bidManifestSchema>;
+export type Manifest = RoundManifest | BidManifest;
+
+export const manifestSchema = z.discriminatedUnion('kind', [roundManifestSchema, bidManifestSchema]);
+
+/** A manifest with the random salt that hides it until someone chooses to show it. */
+export type Opening<M extends Manifest = Manifest> = { manifest: M; salt: string };
+
+export const roundOpeningSchema = z.strictObject({ manifest: roundManifestSchema, salt: key32 });
+export const bidOpeningSchema = z.strictObject({ manifest: bidManifestSchema, salt: key32 });

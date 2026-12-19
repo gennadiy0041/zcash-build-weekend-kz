@@ -1,0 +1,55 @@
+{
+  "name": "qalyp-proof",
+  "version": "1.0.0",
+  "description": "Sealed competitive bidding with shielded Zcash commitments. Private bids. Verifiable deadlines.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c cyan,green \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "tsx watch --env-file-if-exists=.env src/server/index.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "npm run build && npm run serve",
+    "serve": "tsx --env-file-if-exists=.env src/server/index.ts",
+    "setup": "tsx --env-file-if-exists=.env src/cli/setup.ts",
+    "wallet": "tsx --env-file-if-exists=.env src/cli/wallet.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.13",
+    "@hpke/core": "1.10.1",
+    "@hpke/dhkem-x25519": "1.8.1",
+    "@noble/curves": "2.5.1",
+    "@noble/hashes": "2.5.1",
+    "@overpay/sdk": "0.0.2",
+    "@scure/base": "2.5.1",
+    "@scure/bip39": "2.5.0",
+    "@tanstack/react-query": "5.108.9",
+    "@vitejs/plugin-react": "6.3.1",
+    "@zcashlabs/zcash.js": "2.0.1",
+    "canonicalize": "5.1.0",
+    "hono": "5.0.3",
+    "qrcode": "1.5.4",
+    "radix-ui": "1.9.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "7.18.8",
+    "tsx": "4.23.16",
+    "vite": "8.4.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "concurrently": "10.1.0",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}
