@@ -352,9 +352,7 @@ function Departures() {
         {assistant && (
           <div>
             <dt>To Overpay and an AI provider</dt>
-            <dd>
-              Nothing, unless you buy a review. Then only the text that you paste and approve, through our server.
-            </dd>
+            <dd>Nothing, unless you buy a review. Then only the text that you approve, through our server.</dd>
             <dd>
               <Source from="server">Readable for them</Source>
             </dd>

@@ -10,7 +10,7 @@ After sealing, the requirements cannot change. A vague sentence such as "reasona
 * a weighted evaluation checklist,
 * the questions that a careful supplier would ask.
 
-The feature is optional and works only on text that the buyer pastes and approves. Files and proposals are never sent to a model.
+The feature is optional and works only on text that the buyer sees and approves. The text of a PDF is read on the buyer's device, so confidential passages can be removed before anything is sent. Proposals are never sent to a model. The review is sold inside a new round and on its own page, `/review`, where a recorded answer shows what a customer gets.
 
 ## How the money flows
 
@@ -36,7 +36,7 @@ sequenceDiagram
 
 ## Does it earn more than it costs?
 
-Yes, also at the testnet price of a tenth. On 19 December 2026 a customer wallet paid 0.000298 TAZ for a review ([transaction](https://testnet.zecblock.com/tx/ad7c8baff5779fad8c40420d09d6541e2fb92999145493de977ce06563f1e105)), the server noticed the payment and bought the answer at Overpay. `npm run earnings` compares the income with the real charges:
+At the list price yes: $2 against 3 to 7 cents for the model. On testnet we could only test the mechanism, because testnet coins have no value while Overpay credits are real. Nobody outside the team has bought a review yet. On 19 December 2026 our own second wallet paid 0.000298 TAZ for a review ([transaction](https://testnet.zecblock.com/tx/ad7c8baff5779fad8c40420d09d6541e2fb92999145493de977ce06563f1e105)), the server noticed the payment and bought the answer at Overpay. An explorer does not show the amount or the receiver of that payment. Its delivery proof opens both for everybody: `npm run payment -- demo/review/payment.json`. `npm run earnings` compares the income, at the testnet price of a tenth, with the real charges:
 
 ```
 Product         Paid orders    Received, TAZ  Value when paid          AI cost    Left after AI
@@ -67,6 +67,7 @@ Three calls are a small sample. [BUSINESS.md](BUSINESS.md) has the complete calc
 * Each call holds at most `OVERPAY_MAX_CENTS`, 25 cents by default. Overpay returns the rest.
 * At most 24,000 characters go in and 9,000 tokens come out. At the current rates that costs $0.13.
 * One order buys one finished review. If a call fails, the order stays valid, for at most three attempts a day.
+* All customers together get at most `OVERPAY_DAILY_REVIEWS` reviews a day, 20 by default. When they are used up, no further order is accepted.
 * The key of the server should have its own spending limit at Overpay.
 
 ## Running without hands
@@ -77,6 +78,6 @@ Nobody has to do anything for a sale: the order, the detection of the payment, t
 
 1. Claim credits at [overpay.com/zcash-build](https://overpay.com/zcash-build) and create a key with a small limit at [overpay.com/account/api_keys](https://overpay.com/account/api_keys).
 2. Put `OVERPAY_TOKEN=...` into `.env` and restart the server.
-3. Open a round, choose **Review the requirements**, paste the text of `demo/documents/original/requirements.pdf`, approve it and pay with any testnet wallet. `npm run wallet -- customer create` makes one for the command line.
+3. Open the page **Review**, drop `demo/documents/original/requirements.pdf`, approve the text and pay with any testnet wallet. `npm run wallet -- customer create` makes one for the command line.
 
-Without a key the rest of the product works, and the form says that the review is not set up.
+Without a key the rest of the product works, and the page shows the recorded answer. With a key and `BILLING=off` a review is free, for a test without coins.

@@ -9,6 +9,8 @@ A complete bidding round that was recorded on Zcash testnet on 19 December 2026.
 | [`documents/others`](documents/others) | Proposals of the other suppliers |
 | [`documents/previews`](documents/previews) | The decisive line of each document as a picture, cut out of the PDF files |
 | [`round`](round) | Receipts of all parties, the list of files, and the evidence as it was read from Zcash after the round |
+| [`other-wallet`](other-wallet) | The receipt of a record that another wallet software has sent |
+| [`review`](review) | A real answer of the AI review, and the proof of the shielded payment for it |
 
 ## What happened in the round
 
@@ -52,6 +54,22 @@ bd42efeeb3068de358ea5c5eda2ca153a1e1cd919e30581a0efc88cb0bc49958
 `j1VWKtWq…` is the seal that `npm run verify` computes from the original quote.
 
 A receipt normally stays private, because it contains the random salt of the seal and the audit key of the round. These receipts are published on purpose, so that everybody can repeat the checks.
+
+## A record sent by a wallet that is not ours
+
+Nobody has to let us send a record. A party can choose "I send it from my own wallet" and gets a payment link (ZIP 321). On 19 December 2026 we opened a round this way and paid the link with zcash-devtool:
+
+```bash
+zcash-devtool wallet -w <wallet> pay -i <identity> --payment-uri "zcash:utest19nza…?amount=0.0001&memo=UVAxLlIu…"
+```
+
+The wallet printed the memo in clear, so a sender can see what is being recorded. The result is transaction [`ed3c9ca1adf198a7a1ac42f994c9b096c41ccd3496f3482626df25414dc756e4`](https://testnet.zecblock.com/tx/ed3c9ca1adf198a7a1ac42f994c9b096c41ccd3496f3482626df25414dc756e4) in block 4,763,331. Its receipt verifies like any other one:
+
+```bash
+npm run verify -- demo/other-wallet/round-receipt.json demo/documents/original/requirements.pdf
+```
+
+Tested with zcash-devtool at commit `8bb1378` and with the wallet of this repository (`npm run wallet`). We have not tested wallets for phones.
 
 ## How it was made
 

@@ -1,0 +1,37 @@
+{
+  "format": "qalyp-proof-receipt/1",
+  "kind": "round",
+  "network": "testnet",
+  "opening": {
+    "manifest": {
+      "protocol": "qalyp-proof/1",
+      "kind": "round",
+      "network": "testnet",
+      "title": "Security review of the libfarthing payments library",
+      "buyer": {
+        "name": "Openwissel Foundation",
+        "signingKey": "-iuVK5r2OQ-2ioQRf2Su00kLSGjb6AJbPZ13JrZIjS4",
+        "sealingKey": "53XB9NZCgxW256JIoQcTn_5UwM7jdYCZgmSML7UwdQY"
+      },
+      "deadline": 1797708840,
+      "recordAddress": "utest19nzacgtjvk8u5dmkzm47j3qdzmuvp2t70hs855ffhxqzg6xm584vhnrqh84nfrjak9ykfq82mfdwu6jpd0x5up8cghl6v8uuqyssdqlt",
+      "fromHeight": 4763319,
+      "documents": [
+        {
+          "name": "requirements.pdf",
+          "size": 78234,
+          "sha256": "d463adaccd074068ab12f7af0b8923e6d584ae19b3480bfd1c6dc0b2fdbb7258"
+        }
+      ]
+    },
+    "salt": "5KCtBWTzpvmHsNS8pP4Xchilpm641Y7QIx1UAS84PlY"
+  },
+  "memo": "QP1.R.1797708840.TY5HwjArAuqaLNHb5sDAegSWgJ54whbnmbTgQRXO5I0.-iuVK5r2OQ-2ioQRf2Su00kLSGjb6AJbPZ13JrZIjS4.-MlJRIMoIoo6cNHi9Dtm-qhRMdyBTt8ekHhDBV33SmUBc5dZbg5br9By7aojT18xNCoJOWM7XdrvxBxpvACZBg",
+  "delivery": {
+    "txid": "ed3c9ca1adf198a7a1ac42f994c9b096c41ccd3496f3482626df25414dc756e4",
+    "pool": "ironwood",
+    "actionIndex": 1,
+    "esk": "98beb27ba8b2d606eaedd245d02731de460a8a812ee0a48e1a9f4a03f522d601"
+  },
+  "auditKey": null
+}

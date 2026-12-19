@@ -40,7 +40,11 @@ flowchart LR
 | [`src/cli`](../src/cli) | Setup, test wallet, independent verifier | `server/chain`, `client`, `protocol` |
 | [`demo`](../demo) | The public sample round with its documents, and the scripts that made them | `client`, `server/chain` |
 
-The same `protocol` and `client` code runs in the browser, on the command line and in the tests. A result on the website and a result of `npm run verify` therefore follow the same rules. They can differ in what they read: a server that does not follow the round opens only the records for which the receipt has delivery proofs. The result then says "Sealed on time" and not "Verified", because a newer version would stay unseen.
+The same `protocol` and `client` code runs in the browser, on the command line and in the tests. A result on the website and a result of `npm run verify` therefore follow the same rules. They can differ in three things:
+
+* **Who reads the blocks.** On the website the server does, on the command line your own device. Every report names the reader.
+* **What can be read.** A server that does not follow the round opens only the records for which the receipt has delivery proofs. The result then says "Sealed on time" and not "Verified", because a newer version would stay unseen.
+* **Invitations.** Only the server of the round knows which keys have accepted an invitation. The command line can say whether a key signed, but not whether it was invited.
 
 ## A round, step by step
 
@@ -62,7 +66,7 @@ sequenceDiagram
   S->>Q: proposal encrypted to the buyer, signed record
   Q->>Z: shielded payment with the record as memo
   Z-->>Q: blocks, read with the viewing key of the round
-  Note over Q,Z: median time of 11 blocks >= deadline:<br/>the round is closed
+  Note over Q,Z: median time of 11 blocks >= deadline,<br/>10 confirmations: the round is closed
   Q-->>B: encrypted proposals that count
   Q-->>S: audit key
   Note over B: decrypt, verify, report
@@ -82,7 +86,7 @@ sequenceDiagram
 
 **A missing record means something only after a complete reading.** After a restart, or when the light wallet server is behind, the server does not know yet what has arrived. Until it has read the round up to its closing block, the pages say so, verifications get no answer, and nothing is deleted.
 
-**The chain closes the round, not our clock.** The server keeps proposals locked until the median time of the last 11 blocks reaches the deadline ([`clock.ts`](../src/server/chain/clock.ts)). After that, consensus rules out any further on-time block.
+**The chain closes the round, not our clock.** The server keeps proposals locked until the median time of 11 blocks has reached the deadline and the newest of them has 10 confirmations ([`clock.ts`](../src/server/chain/clock.ts)). Then consensus rules out any further on-time block, and no short reorganisation can change that. The price is a wait of about seven minutes. We accept it, because a released price cannot be taken back.
 
 **Polling instead of events.** The monitor reads new blocks every 8 seconds and the pages ask every 6 seconds. With blocks every 25 seconds on testnet this is fast enough, and the same loop repairs everything after a restart or a lost connection. The server even starts without a connection: the pages and the saved sample round work, and the rest follows when the light wallet server answers.
 
@@ -111,6 +115,7 @@ All of this lives in `QALYP_DATA_DIR`, outside version control.
 | `tests/server` | Complete rounds over HTTP, restarts, late and replaced bids, access rights, payments, the relay, abuse limits. A canary test searches all traffic, the database and the chain for readable words of the deal |
 | `tests/client` | PDF reports |
 | `tests/demo` | The published sample round: its receipts, files and saved evidence give the verdicts that the README names |
+| `tests/browser` | A complete round in Chrome or Edge: buyer, supplier and outsider in three browser profiles, then an accessibility check of every page with axe-core. Run with `npm run test:browser` |
 | `tests/live` | The sample round again, read from the real testnet with the audit key and with delivery proofs. Run with `npm run test:live`, because it needs the network |
 
 Server tests use a chain with a controllable clock ([`test-server.ts`](../tests/support/test-server.ts)). Where a test needs real transactions, [`shielded-chain.ts`](../tests/support/shielded-chain.ts) builds them with the note encryption of Zcash. Both exist only in the test folder. The product has no simulated mode.

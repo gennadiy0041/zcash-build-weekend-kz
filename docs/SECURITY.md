@@ -15,7 +15,7 @@ Titles, names of companies, file names, prices and documents are encrypted in th
 | Observer | Learns | Does not learn |
 | --- | --- | --- |
 | Anyone who watches Zcash | That a shielded transaction happened, its time, size and fee | Sender, receiver, amount, memo, and that it belongs to a bidding round |
-| The light wallet server (`testnet.zec.rocks`) | The network address of the Qalyp server, which transactions it downloads in full and which it sends. From somebody who runs `npm run verify`: the network address and the transactions in the receipt | Keys, memos, names, documents |
+| The light wallet server (`testnet.zec.rocks`) | The network address of the Qalyp server, which transactions it downloads in full and which it sends. From somebody who runs `npm run verify`: the network address, the transactions in the receipt and, if the receipt has the audit key, all transactions of the round. So it can learn which of them belong together. `--proofs-only` asks for those in the receipt only, and `LIGHTWALLETD_URL` can name a server of your own | Keys, memos, names, documents |
 | The Qalyp server | Number and times of rounds, invitations and records, deadlines, public keys, size of encrypted files, network addresses while connected | Titles, names, file names, prices, documents, salts |
 | The buyer while the round is open | Which invitation was accepted, how many versions were sealed and when they arrived | The contents of any bid |
 | The buyer after closing | Proposals that count, all records of the round | Contents of late and replaced bids |
@@ -30,7 +30,7 @@ Titles, names of companies, file names, prices and documents are encrypted in th
 
 **Zcash:** a mined record cannot be edited or removed without redoing the work of the following blocks. Memo, amount and receiver are encrypted on the chain. Every block time is later than the median of the 11 blocks before it. A viewing key reads one account and cannot spend.
 
-**Our software:** only signed records that name the exact round count. Of the on-time bids of a supplier the one with the highest version counts. Replayed records are ignored. Proposals are released when the chain has closed the round. These rules are not enforced by Zcash, which does not run application code.
+**Our software:** only signed records that name the exact round count. Of the on-time bids of a supplier the one with the highest version counts. Replayed records are ignored. Proposals are released when the chain has closed the round with a settled block. These rules are not enforced by Zcash, which does not run application code.
 
 **Other parties:** the light wallet server delivers blocks, miners write the block times, and the operator of a Qalyp server keeps encrypted proposals until closing.
 
@@ -45,7 +45,10 @@ We attacked our own first version before release, and several attempts worked. E
 | A supplier writes a later deadline into the own receipt, so that a late bid looks punctual | "Round terms not confirmed". A bid needs the buyer's own record of the round on Zcash |
 | A late supplier seals a complete round of its own at the same address, with the same names, a later deadline and an own "buyer" key | "Round terms not confirmed". The first round at an address counts, and the report shows the key of the buyer for comparison |
 | A receipt carries the viewing key of another account with more convenient records | The command line derives the address from the key and ignores a key that does not fit |
-| A supplier or a buyer names a later start for the search, so that earlier records stay hidden | The start is part of the sealed requirements |
+| A supplier or a buyer names a later start for the search, so that earlier records stay hidden | The start in a receipt is only a hint. The search begins at the first block of the protocol |
+| A buyer has read the prices, seals the round again with a later deadline and lets a friend bid | "Conflicting versions" for the friend. Bids for the first version stay verified |
+| A name contains control codes that clear the terminal, or marks that reverse the text, so that a late bid is displayed as verified | The receipt is refused. The website removes such characters before sealing |
+| The newest blocks are replaced after the prices were released, and a bid becomes punctual | A round closes only when its closing block has 10 confirmations |
 | A supplier sends the buyer another offer, or an older version, instead of the sealed one | The buyer's browser refuses a receipt that is not the one of the record that counts |
 | A supplier adds a file after the deadline | "Does not match the seal", and the file is named as not sealed |
 | A supplier sealed two files with two prices and lets them change names after closing | "Does not match the seal". The buyer gets every file under its sealed name |
@@ -57,6 +60,7 @@ We attacked our own first version before release, and several attempts worked. E
 | An outsider copies a bid | The delivery proof may open any copy, the first one decides about the time |
 | The buyer asks for the signed record of a version that a supplier has abandoned, as the buyer or through the invitation link, which the buyer wrote | The server shows bids only to the browser that accepted the invitation |
 | A buyer signs a bid in the name of a supplier | "Signed by an unexpected key" |
+| Somebody opens a round in the name of a known foundation | Nobody can prevent that. The result shows the key of the buyer, and whoever enters the key that the foundation has published gets "Signed by an unexpected key" |
 | A malformed record is sent to the address of a round | Ignored, and it cannot break the page |
 | A record starts with an invisible byte order mark, so that a delivery proof shows it and the register of the buyer does not | No record for either of them. Both read a memo byte for byte |
 | A payment to a round arrives in a kind of transaction that our code cannot open, to stop the server from reading | The record counts as the wallet library reads it, without a delivery proof. A round with a problem never stops the others |
@@ -64,13 +68,14 @@ We attacked our own first version before release, and several attempts worked. E
 
 ## Trust assumptions
 
-1. **Early release.** With automatic release the operator holds proposals that are encrypted to the buyer. An operator who works together with the buyer could hand one over before the deadline. A supplier who does not accept this chooses "Keep it and open it myself". Then nothing is uploaded before closing. The other side of that choice: such a supplier can refuse to open the bid later. Buyers should state in their terms that an unopened bid is void.
-2. **Reported blocks.** The website shows blocks as our server reads them. The result page compares one block with a second source on request, and `npm run verify` reads the chain from a light wallet server of your choice, without us.
-3. **Delivered code.** The website itself comes from the operator. A malicious operator could deliver code that leaks secrets. The software is open source, so you can run your own copy.
-4. **Addresses.** The operator knows the address of a round before the buyer's record is mined and could put a foreign round there first. That would make the round unusable for everybody to see. It cannot make a wrong bid look right.
-5. **Sending records.** Sponsored records are paid by the operator, who could delay them. The record is signed, so it cannot be changed. Any party can pay for a record from an own wallet instead. If our relay cannot send a record, it keeps trying until the deadline, and after a failure or 90 seconds in the queue the page offers the payment link.
-6. **Invitations.** The buyer decides who is invited. Somebody with two invitations can submit two bids. The register shows both.
-7. **Time.** Block times can differ from real time by minutes. Results within 15 minutes of the deadline carry a note. On testnet two mining pools found almost all blocks of the day before this release.
+1. **Early release.** With automatic release the operator holds proposals that are encrypted to the buyer. An operator who works together with the buyer could hand one over before the deadline. If the buyer runs the server, buyer and operator are the same, and the delay protects nobody. A supplier who does not accept this chooses "Keep it and open it myself". Then nothing is uploaded before closing. The other side of that choice: such a supplier can refuse to open the bid later. Buyers should state in their terms that an unopened bid is void.
+2. **Reported blocks.** The website shows blocks as our server reads them, and every result says so. The result page compares one block with a second source on request, and `npm run verify` reads the chain from a light wallet server of your choice, without us.
+3. **Delivery proofs.** While a round is open, only the server has its viewing key, so only the server can issue the proofs for the receipts. If it refused, the record would still be on Zcash, and everybody with the audit key could read it after closing. Suppliers should save the receipt again when the record is in a block.
+4. **Delivered code.** The website itself comes from the operator. A malicious operator could deliver code that leaks secrets. The software is open source, so you can run your own copy.
+5. **Addresses.** The operator knows the address of a round before the buyer's record is mined and could put a foreign round there first. That would make the round unusable for everybody to see. It cannot make a wrong bid look right.
+6. **Sending records.** Sponsored records are paid by the operator, who could delay them. The record is signed, so it cannot be changed. Any party can pay for a record from an own wallet instead. If our relay cannot send a record, it keeps trying until the deadline, and after a failure or 90 seconds in the queue the page offers the payment link.
+7. **Invitations.** The buyer decides who is invited. Somebody with two invitations can submit two bids. The register shows both.
+8. **Time.** Block times can differ from real time by minutes. Results within 15 minutes of the deadline carry a note. On testnet two mining pools found almost all blocks of the day before this release.
 
 ## Known weaknesses
 
@@ -82,7 +87,7 @@ We attacked our own first version before release, and several attempts worked. E
 * **Delivery proofs** are our own implementation of an idea from a draft standard. Tested, not audited.
 * **No recovery.** A buyer who loses the workspace key cannot open proposals any more. The key file is the only backup.
 * **Testnet can be reset.** Then all records disappear.
-* **Round accounts can be used up.** Every round takes one of the prepared accounts for good, also when its record is never paid for. We allow 12 rounds a day for each network address. Many visitors together could still use up a public server.
+* **Public servers can be used up.** Every round takes one of the prepared accounts for good, also when its record is never paid for. We allow 12 rounds a day for each network address, 200 sponsored records and 20 AI reviews a day for all visitors together. Somebody with many addresses could still use up a public server for a day.
 * **Node.js.** The wallet library asks for Node.js 22.23.4, 24.22.1 or newer because of CVE-2026-111497. Older versions work but print a warning.
 
 ## Legal value
@@ -91,10 +96,10 @@ A record is evidence that a fingerprint existed when a block was mined. It is no
 
 ## Operating a server
 
-* Run `npm run setup`, then move `offline/registry-seed.json` to a place that is not connected to the server.
+* Run `npm run setup`, then move `offline/registry-seed.json` to a place that is not connected to the server. The server does not need it and reminds you while it is there. In the container the same file is in the volume under `/data/offline`.
 * Keep `QALYP_DATA_DIR` outside the repository. `.env`, databases and key files are in `.gitignore`.
-* If the database is lost, start with new keys in a new data directory. With the old keys the server would use old round addresses again, and the holder of an old audit key could watch a new round.
-* Keep only a small balance in the relay wallet. `RELAY_DAILY_RECORDS` limits what visitors can spend in a day.
+* If the database is lost, keep `registry.json` and `used-accounts.json`. The second file remembers which round addresses were used, and the server never gives one out again. If this file is lost too, start with new keys, because the holder of an old audit key could watch a new round at the same address.
+* Keep only a small balance in the relay wallet. `RELAY_DAILY_RECORDS` limits what visitors can spend in a day, and `OVERPAY_DAILY_REVIEWS` does the same for the AI budget.
 * Behind a reverse proxy set `CLIENT_ADDRESS_HEADER` to the header in which the proxy reports the address of the visitor, for example `X-Real-IP`. Otherwise all visitors share the limits of one. Serve the site over HTTPS. Browsers refuse the cryptography functions on plain HTTP, except on `localhost`.
 
 ## Reporting a problem

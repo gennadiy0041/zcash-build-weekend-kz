@@ -11,6 +11,7 @@ Qalyp Proof runs sealed competitive bidding for teams that buy work from outside
 | **Category** | III. Records & Verification |
 | **Also entered** | Overpay "Open for Business": accepts shielded ZEC and uses Overpay's inference API |
 | **Network** | Zcash testnet. Every record is a real transaction, and there is no simulated mode |
+| **Try it online** | <https://qalyp-proof.up.railway.app>, the same code on our server. Nothing in this README depends on it |
 | **Licence** | MIT, see [LICENSE](LICENSE) |
 | **Version for review** | The commit hash in the submission form |
 
@@ -63,10 +64,10 @@ Open-source foundations, grant programmes, Web3 organisations and other business
 1. **The buyer** adds the requirements and a deadline. The browser encrypts the files, computes a salted commitment ("seal") and signs it. The seal goes to Zcash in the memo of a shielded payment.
 2. **Each supplier** gets a private link. The browser decrypts the requirements and checks them against the seal before the supplier writes an offer.
 3. **The supplier** seals the proposal against these exact requirements and keeps a private receipt. Revisions are allowed, and every version stays on record.
-4. **The chain closes the round.** When the median time of the last 11 blocks has reached the deadline, no later block can contain an on-time bid. Only then does the server release the encrypted proposals.
+4. **The chain closes the round.** When the median time of 11 blocks has reached the deadline, no later block can contain an on-time bid. The server waits until this is settled with 10 confirmations, on testnet about seven minutes, and only then releases the encrypted proposals.
 5. **Anybody with a receipt** can verify: in the browser, or on the command line without our server.
 
-A result never is a single score. It answers four questions separately, and every fact names its source:
+A result is never a single score. It answers four questions separately, and every fact names its source:
 
 | Check | Question |
 | --- | --- |
@@ -81,9 +82,10 @@ Everything above, end to end, on testnet. Also:
 
 * Replaced, late, missing, conflicting and forged records are recognised. [docs/SECURITY.md](docs/SECURITY.md#attacks-with-a-regression-test) lists the attacks that we tried, each with a test.
 * Proposals are released automatically after closing, or the supplier keeps them and opens them in person.
-* Records are paid by our relay, or from any wallet with a payment link.
+* Records are paid by our relay, or from any shielded wallet with a payment link. We tested the second way with zcash-devtool, a wallet that contains no code of ours ([the record](demo/README.md#a-record-sent-by-a-wallet-that-is-not-ours)).
+* Whoever knows the key that a buyer has published can compare it, and notices a round in a wrong name.
 * Results can be exported as PDF and JSON, and a whole round as one PDF report.
-* Rounds can be paid in shielded ZEC, and an optional AI review finds unclear terms before sealing.
+* Rounds can be paid in shielded ZEC. An AI review of a request for proposals can be bought too, inside a round or on its own page, with a recorded real answer to look at.
 * After a restart or the loss of the database, receipts still verify from the chain.
 
 ## 3. Zcash integration
@@ -101,10 +103,10 @@ A database proves what its owner says. The owner can change an entry, or the clo
 | Unified full viewing keys, watch-only wallet | The server and the auditor read records but can never spend. The viewing key of a round is released to its suppliers after closing | [reader.ts](src/server/chain/reader.ts), [audit.ts](src/server/chain/audit.ts) |
 | Block times and the median-time rule of consensus | Decide whether a bid was on time and when the round is closed | [clock.ts](src/server/chain/clock.ts) |
 | Disclosure of a single output, after the idea of ZIP 311 | A receipt proves to anyone that this one record reached the buyer's address, and that the buyer sealed the deadline, without a viewing key | [disclosure](src/disclosure) |
-| Payment links and QR codes, ZIP 321 | Parties can pay for their own records. Customers pay for rounds | [zip321.ts](src/protocol/zip321.ts) |
+| Payment links and QR codes, ZIP 321 | Parties can pay for their own records. Customers pay for rounds and reviews | [zip321.ts](src/protocol/zip321.ts) |
 | A fresh diversified address for each order | Payments are matched by address, and two customers cannot be linked | [billing.ts](src/server/billing.ts) |
 
-**Libraries and services:** [`@zcashlabs/zcash.js`](https://www.npmjs.com/package/@zcashlabs/zcash.js) 2.0.1 (the Rust wallet as WebAssembly), a public lightwalletd server (`testnet.zec.rocks`), the block explorer ZecBlock as an optional second source. The idea of commitments in memos is described as [memo stones](https://appliedzcash.com/patterns/memo-stones/) in Applied Zcash. [docs/PROTOCOL.md](docs/PROTOCOL.md) has the complete specification.
+**Libraries and services:** [`@zcashlabs/zcash.js`](https://www.npmjs.com/package/@zcashlabs/zcash.js) 2.0.1 (the Rust wallet as WebAssembly), a public lightwalletd server (`testnet.zec.rocks`), the block explorer ZecBlock as an optional second source. The ideas of commitments in memos ([memo stones](https://appliedzcash.com/patterns/memo-stones/)) and of disclosing one note with its `esk` ([Wallet-native orders](https://appliedzcash.com/patterns/wallet-native-orders/)) are described in Applied Zcash. [docs/PROTOCOL.md](docs/PROTOCOL.md) has the complete specification.
 
 ### Who guarantees what?
 
@@ -160,6 +162,7 @@ Every setting is optional. Copy [`.env.example`](.env.example) to `.env` to chan
 | `CLIENT_ADDRESS_HEADER` | Behind a reverse proxy: its header with the address of the visitor, for example `X-Real-IP` | empty |
 | `OVERPAY_TOKEN` | Enables the AI review. Create a key with a small limit at [overpay.com](https://overpay.com/account/api_keys) | empty |
 | `OVERPAY_MODEL`, `OVERPAY_MAX_CENTS` | Model, and the hard limit for one review | Claude Sonnet, `25` |
+| `OVERPAY_DAILY_REVIEWS` | AI reviews within 24 hours, for all customers together | `20` |
 
 ### All commands
 
@@ -168,12 +171,14 @@ Every setting is optional. Copy [`.env.example`](.env.example) to `.env` to chan
 | `npm start` | Builds the interface and starts the server |
 | `npm run dev` | Development mode with reload, on port 5173 |
 | `npm run setup` | Creates keys. Existing ones stay as they are |
-| `npm run verify -- <receipt> <files>` | Checks files against Zcash without our server. `--records`, `--all`, `--pdf`, `--json` |
+| `npm run verify -- <receipt> <files>` | Checks files against Zcash without our server. `--records`, `--buyer-key`, `--proofs-only`, `--pdf`, `--json` and more, see `--help` |
+| `npm run payment -- demo/review/payment.json` | Opens one shielded payment with its delivery proof |
 | `npm run wallet -- <name> <command>` | A small testnet wallet: `create`, `status`, `pay "<link>"` |
-| `npm test`, `npm run test:live`, `npm run typecheck` | See below |
+| `npm run earnings` | For the operator: received ZEC and the cost of the AI, per product |
+| `npm test`, `npm run test:browser`, `npm run test:live`, `npm run typecheck` | See below |
 | `npm run format` | Formats the code with Prettier |
 
-With Docker: `docker build -t qalyp-proof .` and `docker run -p 8787:8787 -v qalyp:/data qalyp-proof`.
+With Docker: `docker build -t qalyp-proof .` and `docker run -p 8787:8787 -v qalyp:/data qalyp-proof`. The setup runs at the first start. For real use move the file `/data/offline/registry-seed.json` out of the volume, as described in [docs/SECURITY.md](docs/SECURITY.md#operating-a-server).
 
 ## 6. Testing
 
@@ -181,7 +186,8 @@ With Docker: `docker build -t qalyp-proof .` and `docker run -p 8787:8787 -v qal
 
 | Command | What it checks | Expected result |
 | --- | --- | --- |
-| `npm test` | About 240 tests without network: protocol, encryption, complete rounds over HTTP with a controllable clock, restarts, payments, attacks, the published sample round | All pass in about 10 seconds |
+| `npm test` | About 260 tests without network: protocol, encryption, complete rounds over HTTP with a controllable clock, restarts, payments, attacks, the published sample round | All pass in less than a minute |
+| `npm run test:browser` | A complete round in your installed Chrome or Edge: buyer, supplier and outsider in three browser profiles, on a test chain. Then axe-core looks for accessibility problems on every page | 2 tests pass in about a minute |
 | `npm run test:live` | Reads the sample round from the real testnet with its audit key and with delivery proofs. Spends nothing | 3 tests pass in less than a minute |
 | `npm run typecheck` | TypeScript in strict mode | No output |
 
@@ -199,12 +205,12 @@ Open **Demonstration** and try each trick. Every result compares a file with a r
 | Invent a record | No record on Zcash |
 | Use a file of your own | Does not match the seal |
 
-### By hand, a complete round of your own (about 15 minutes)
+### By hand, a complete round of your own (about 25 minutes, mostly waiting)
 
 1. Fund the relay wallet as described above. Without it, choose "I send it from my own wallet" in the steps below and pay the links from any testnet wallet, for example with `npm run wallet -- <name> pay "<link>"`.
 2. **Rounds → Open a round.** Add `demo/documents/original/requirements.pdf`, choose "In 10 minutes" and seal. After about a minute the record is in a block.
 3. **Invite a supplier** and open the link in a second browser or a private window. Accept, add `demo/documents/original/proposal.pdf` and seal. Save the receipt.
-4. Wait for the deadline. The state changes to "Closing", and about three minutes later the chain closes the round.
+4. Wait for the deadline. The state changes to "Closing", and about seven minutes later the chain has closed the round.
 5. As the buyer, select the supplier, then **Open and verify the proposal**. Expected: **Verified**. Download the report.
 6. Open **Verify**, drop the receipt and `demo/documents/modified/proposal.pdf`. Expected: **Does not match the seal**.
 7. Restart the server and repeat step 6. The result is the same, because it is read from the chain.
@@ -231,16 +237,17 @@ An explorer shows that these transactions exist, but not what is in them. The me
 * **Not a full procurement suite.** No scoring, no questions and answers, no award letters.
 * **Keys live in the browser.** A buyer who loses the browser data and has no key file cannot open proposals any more.
 * **Automatic release needs trust in the operator** not to hand an encrypted proposal to the buyer early. Suppliers can keep the proposal and open it themselves instead.
+* **The website trusts its server for the blocks.** Every result says so. `npm run verify` reads Zcash without our server.
 * **Rounds are prepared in advance.** Each one uses up an account with its own viewing key. The setup makes 128, and `npm run setup -- --rounds 512` adds more.
 * **Planned and not built:** packs of rounds, team plan with roles and API, mainnet.
-* **Nothing is simulated in the product.** A controllable chain exists only in `tests/support` for automated tests. Prices on testnet are a tenth of the list price.
+* **Nothing is simulated in the product.** A controllable chain exists only in `tests/support` for automated tests. Prices on testnet are a tenth of the list price, and testnet coins have no value, so no payment here is real income.
 
 More in [docs/SECURITY.md](docs/SECURITY.md).
 
 ## 8. Demo
 
 * **Video:** added before submission
-* **Application:** not deployed. It runs locally as described above
+* **Application:** <https://qalyp-proof.up.railway.app>, on Zcash testnet. If it is offline, run it locally as described above
 
 ## Existing work, reused code and AI assistance
 
@@ -252,7 +259,7 @@ More in [docs/SECURITY.md](docs/SECURITY.md).
 
 | What | Licence |
 | --- | --- |
-| npm packages in [package.json](package.json), unmodified | MIT, Apache 2.0, BSD or ISC, each in its package |
+| npm packages in [package.json](package.json), unmodified | MIT, Apache 2.0, BSD or ISC, each in its package. MPL 2.0 for axe-core, which only the tests use |
 | Fonts Atkinson Hyperlegible, Golos Text, Source Serif 4, Hanken Grotesk, Spectral, IBM Plex Sans | SIL Open Font License 1.1 |
 | Official Zcash test vectors in `tests/vectors` | MIT or Apache 2.0 |
 

@@ -27,9 +27,9 @@ export function ReviewPage() {
       <div className="columns">
         <div className="form">
           <section className="form__section review">
-            <h2>Your text</h2>
+            <h2>Your request</h2>
             {assistant?.available ? (
-              <ReviewWorkspace files={[]} model={assistant.model ?? ''} />
+              <ReviewWorkspace model={assistant.model ?? ''} />
             ) : (
               assistant && (
                 <Notice tone="wait" title="The assistant is not set up on this server">

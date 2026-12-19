@@ -2,15 +2,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '../../client/api.ts';
+import { hasText, TEXT_TYPES, textOf } from '../../client/document-text.ts';
 import type { LocalFile } from '../../client/files.ts';
-import { fromUtf8 } from '../../protocol/bytes.ts';
 import type { Review, ReviewFinding, ReviewResponse } from '../../shared/api.ts';
 import { useTakeOverFocus } from '../lib/focus.ts';
 import { coins, dollars, plural } from '../lib/format.ts';
 import { useTask } from '../lib/hooks.ts';
 import { usePrices, useSession, useStatus } from '../session.tsx';
 import { CopyButton, Notice, Source, Spinner } from './basics.tsx';
-import { Field } from './forms.tsx';
+import { Field, FileDrop } from './forms.tsx';
 import { PayOrder, useOrder, useOrders } from './round-parts.tsx';
 
 const MIN = 200;
@@ -18,7 +18,7 @@ const MAX = 24_000;
 
 /**
  * Optional check of the requirements before they are sealed. It is the only feature that sends
- * readable text away, so it works on text that the buyer pastes and approves, never on a file.
+ * readable text away, so it works on text that the buyer can see, change and approve.
  */
 export function RequirementsReview({ files }: { files: readonly LocalFile[] }) {
   const status = useStatus();
@@ -51,20 +51,20 @@ export function RequirementsReview({ files }: { files: readonly LocalFile[] }) {
   );
 }
 
-export function ReviewWorkspace({ files, model }: { files: readonly LocalFile[]; model: string }) {
+/** `files` are the documents of a new round. Without a round there is a field to add one. */
+export function ReviewWorkspace({ files, model }: { files?: readonly LocalFile[]; model: string }) {
   const { api, ensureBuyer } = useSession();
   const queries = useQueryClient();
   const { data: prices } = usePrices();
   const [text, setText] = useState('');
   const [approved, setApproved] = useState(false);
-  /** A text file in an old encoding. */
-  const [unreadable, setUnreadable] = useState<string | null>(null);
   /** Results that the person has put aside to review another text. */
   const [aside, setAside] = useState<string[]>([]);
   const { orders, create } = useOrders('review');
   const orderId = orders.find((candidate) => !aside.includes(candidate.id))?.id ?? null;
   const order = useOrder(orderId);
   const field = useTakeOverFocus<HTMLTextAreaElement>();
+  const reading = useTask();
   const ordering = useTask();
   const starting = useTask();
   const review = useQuery({
@@ -89,11 +89,16 @@ export function ReviewWorkspace({ files, model }: { files: readonly LocalFile[];
   });
 
   const price = prices?.prices.find((entry) => entry.product === 'review');
-  const textFiles = files.filter((file) => /\.(txt|md)$/i.test(file.entry.name));
   const length = text.trim().length;
   const problem = length > MAX ? `Shorten the text to ${MAX.toLocaleString('en-US')} characters.` : null;
   const ready = length >= MIN && length <= MAX && approved;
 
+  /** Another text needs another approval. */
+  const take = (file: LocalFile) =>
+    void reading.run(async () => {
+      setText(await textOf(file));
+      setApproved(false);
+    });
   const start = () =>
     void starting.run(async () => {
       queries.setQueryData(['review', orderId], await api.startReview(ensureBuyer().token, orderId!, text.trim()));
@@ -116,11 +121,20 @@ export function ReviewWorkspace({ files, model }: { files: readonly LocalFile[];
   const running = state === 'running';
   return (
     <div className="review__body">
+      {!files && (
+        <FileDrop
+          title="Drop your request here."
+          hint="PDF, text or Markdown. The text is read on this device and not sent yet"
+          multiple={false}
+          accept={TEXT_TYPES.join()}
+          onFiles={([file]) => file && take(file)}
+        />
+      )}
       <Field
         label="Text to review"
         hint={
           <>
-            Paste only text that you would publish. It goes to Overpay and the model provider ({model}). Leave out names
+            Share only text that you would publish. It goes to Overpay and the model provider ({model}). Leave out names
             of people and anything confidential. The answer can quote your text, and our server keeps it for one day.
           </>
         }
@@ -142,25 +156,13 @@ export function ReviewWorkspace({ files, model }: { files: readonly LocalFile[];
           {length.toLocaleString('en-US')} of {MAX.toLocaleString('en-US')} characters
           {length > 0 && length < MIN && `, at least ${MIN}`}
         </small>
-        {textFiles.map((file) => (
-          <button
-            key={file.entry.name}
-            type="button"
-            className="link-button"
-            onClick={() => {
-              try {
-                setText(fromUtf8(file.bytes));
-                setUnreadable(null);
-              } catch {
-                setUnreadable(file.entry.name);
-              }
-            }}
-          >
-            Use {file.entry.name}
+        {files?.filter(hasText).map((file) => (
+          <button key={file.entry.name} type="button" className="link-button" onClick={() => take(file)}>
+            Use the text of {file.entry.name}
           </button>
         ))}
       </div>
-      {unreadable && <Notice tone="wait" title={`${unreadable} is not saved as UTF-8. Open it and paste the text.`} />}
+      {reading.problem && <Notice tone="wait" title={reading.problem} />}
       <label className="check">
         <input
           type="checkbox"
