@@ -99,9 +99,10 @@ Our server supports rule 2: it tells suppliers nothing about a round, above all 
 
 ## 7. The clock
 
-Neither party and not Qalyp sets the time. Miners write it into each block, and consensus requires it to be later than the median time of the 11 blocks before (protocol specification, section 7.6). Two things follow:
+Neither party and not Qalyp sets the time. Miners write it into each block, and consensus requires it to be later than the median time of the 11 blocks before (protocol specification, section 7.6). Three things follow:
 
 * **A round is closed** when the median time of the newest 11 blocks has reached the deadline. From then on no valid block can contain an on-time record. Until that moment the state is "closing", even if the deadline has passed. On testnet this took 3 min 17 s in our first live round.
+* **Nobody has to read the whole chain.** `npm run verify` finds the closing block with a binary search and reads only up to 10 blocks after it. Nothing later can change which bids count.
 * **A block time is not an exact time.** A miner could move a late record back by some minutes. Results within 15 minutes of the deadline therefore carry a note.
 
 A result is called settled after 10 confirmations. Zcash has no absolute finality, so the number of confirmations is always shown.

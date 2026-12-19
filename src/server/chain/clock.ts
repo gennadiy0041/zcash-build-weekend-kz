@@ -47,12 +47,31 @@ export async function readBlockTime(light: LightClient, height: number): Promise
   throw new Error(`Block ${height} is not available`);
 }
 
-export async function readClock(light: LightClient, signal?: AbortSignal): Promise<ChainClock> {
-  const { height } = await light.getTip(signal ? { signal } : {});
+export async function readClock(light: LightClient): Promise<ChainClock> {
+  return clockAt(light, (await light.getTip()).height);
+}
+
+/** The clock as it was when this block was the newest one. */
+async function clockAt(light: LightClient, height: number): Promise<ChainClock> {
   const times: number[] = [];
   const range = { fromHeight: Math.max(1, height - MEDIAN_SPAN + 1), toHeight: height };
-  for await (const block of light.streamCompactBlocks({ ...range, ...(signal ? { signal } : {}) })) {
-    times.push(blockTime(block.encoded));
-  }
+  for await (const block of light.streamCompactBlocks(range)) times.push(blockTime(block.encoded));
   return { height, blockTime: times.at(-1)!, medianTime: medianTime(times) };
+}
+
+/**
+ * The block that closed a round, or `null` while it is open. The median time never goes back from
+ * one block to the next, so a binary search finds it with a few small requests.
+ */
+export async function closingHeight(light: LightClient, deadline: number, fromHeight: number): Promise<number | null> {
+  const now = await readClock(light);
+  if (now.medianTime < deadline) return null;
+  let open = fromHeight - 1;
+  let closed = now.height;
+  while (closed - open > 1) {
+    const middle = Math.floor((open + closed) / 2);
+    if ((await clockAt(light, middle)).medianTime >= deadline) closed = middle;
+    else open = middle;
+  }
+  return closed;
 }
