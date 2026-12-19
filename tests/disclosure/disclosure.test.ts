@@ -113,8 +113,8 @@ describe('official test vectors', () => {
     }
   });
 
-  test('transaction ids of v5 (ZIP 244) and v6 (ZIP 229) transactions', () => {
-    for (const v of [...vectors('zip_0244'), ...vectors('ironwood_v6_tx_hash')]) {
+  test('transaction ids of v5 (ZIP 244), v6 (ZIP 229) and v7 (ZIP 248) transactions', () => {
+    for (const v of [...vectors('zip_0244'), ...vectors('ironwood_v6_tx_hash'), ...vectors('zip_0248_tx')]) {
       expect(transactionId(parseTransaction(hexToBytes(v.tx)))).toBe(displayOrder(v.txid));
     }
   });
@@ -160,7 +160,15 @@ test('Ironwood note encryption matches the Rust orchard crate', () => {
   expect(bytesToHex(action.encCiphertext.subarray(-16))).toBe('a197dd4326a43baa347044f2bdb49861');
 });
 
-describe('one disclosed output of a v6 transaction', () => {
+test('a memo has one text only, whoever reads it', () => {
+  // The wallet library keeps a byte order mark, so such a memo is no record. A proof must agree,
+  // or a supplier could seal a version that only the own receipt shows.
+  expect(memoText(textMemo('\uFEFFQP1.B.1'))).toBe('\uFEFFQP1.B.1');
+  expect(memoText(textMemo('QP1.B.1'))).toBe('QP1.B.1');
+  expect(memoText(new Uint8Array(512).fill(0xf6, 0, 1))).toBeNull();
+});
+
+describe('one disclosed output', () => {
   // Two unrelated wallets from the official vectors: a supplier and a buyer.
   const [supplier, buyer] = vectors('unified_full_viewing_keys')
     .filter((v) => v.orchard_fvk_bytes)
@@ -188,6 +196,17 @@ describe('one disclosed output of a v6 transaction', () => {
     expect(outcome(byEsk)).toBe('sealed bid');
     expect(findSentOutputs(raw, buyer)).toEqual([]);
     expect(findReceivedOutputs(raw, supplier)).toEqual([]);
+  });
+
+  test('a version 7 transaction proves a payment in the same way', () => {
+    const bytes = serializeVersion7([unrelated, createAction(bid)]);
+    const [first, second] = findReceivedOutputs(bytes, buyer);
+    expect(second!.disclosure).toMatchObject({ pool: 'ironwood', actionIndex: 1 });
+    expect(outcome(second!.disclosure, bytes)).toBe('sealed bid');
+    expect(outcome(first!.disclosure, bytes)).toBe('note-ciphertext-not-opened');
+    expect(outcome(second!.disclosure)).toBe('txid-mismatch');
+    // Without the rules of a new kind of bundle nobody can compute the id, so nothing is claimed.
+    expect(outcome(second!.disclosure, serializeVersion7([createAction(bid)], 9))).toBe('unsupported-transaction');
   });
 
   test('rejects a wrong key, address, action, pool or transaction', () => {
@@ -325,6 +344,26 @@ function serialize(pool: Pool, actions: Action[]): Uint8Array {
   const none = Uint8Array.of(0);
   // Transparent inputs and outputs, Sapling spends and outputs, then Orchard and Ironwood.
   return concatBytes(header, new Uint8Array(4), ...(pool === 'orchard' ? [bundle, none] : [none, bundle]));
+}
+
+/** The same in version 7, which puts each bundle into a map. `type` 4 is Ironwood. */
+function serializeVersion7(actions: Action[], type = 4): Uint8Array {
+  const entry = (data: Uint8Array) =>
+    concatBytes(Uint8Array.of(1, type, 0, 0xfd), numberToBytesLE(data.length, 2), data);
+  const effects = concatBytes(
+    Uint8Array.of(actions.length),
+    ...actions.flatMap((a) => [a.cvNet, a.nullifier, a.rk, a.cmx, a.ephemeralKey, a.encCiphertext, a.outCiphertext]),
+    Uint8Array.of(3), // flags
+  );
+  return concatBytes(
+    u32le(0x80000007),
+    u32le(0x8787a320),
+    u32le(0x42e13092),
+    u32le(0),
+    Uint8Array.of(0), // no balances
+    entry(effects),
+    entry(new Uint8Array(300)), // proofs and signatures
+  );
 }
 
 function flip(bytes: Uint8Array, at = 0): Uint8Array {

@@ -79,13 +79,16 @@ export function noteCommitment(
   return cmx === null ? null : numberToBytesLE(cmx, 32);
 }
 
+/** Keeps a byte order mark like the wallet library. Otherwise one memo would have two texts. */
+const memoDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
 /** The text of a memo, or null if the memo is empty or not text (ZIP 302). */
 export function memoText(memo: Uint8Array): string | null {
   if (memo[0]! > 0xf4) return null;
   let end = memo.length;
   while (end > 0 && memo[end - 1] === 0) end--;
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(memo.subarray(0, end));
+    return memoDecoder.decode(memo.subarray(0, end));
   } catch {
     return null;
   }

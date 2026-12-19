@@ -46,7 +46,7 @@ export interface DisclosedOutput {
 export type DisclosureFailure =
   /** The receipt itself has a missing or badly formatted field. */
   | 'malformed-disclosure'
-  /** Not a complete v5 or v6 transaction. */
+  /** Not a complete transaction of version 5, 6 or 7. */
   | 'unsupported-transaction'
   /** The bytes are not the transaction that the receipt names. */
   | 'txid-mismatch'
