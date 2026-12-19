@@ -5,12 +5,12 @@ import { mergeFiles } from '../../client/files.ts';
 import type { LocalFile } from '../../client/files.ts';
 import { verifyOnline } from '../../client/verifier.ts';
 import { fromUtf8 } from '../../protocol/bytes.ts';
-import { fingerprint } from '../../protocol/keys.ts';
+import { fingerprint, parseFingerprint } from '../../protocol/keys.ts';
 import { parseReceipt } from '../../protocol/receipt.ts';
 import type { Receipt } from '../../protocol/receipt.ts';
 import { RECEIPT_PROBLEMS } from '../../protocol/verify.ts';
 import { Announcement, CopyField, Notice, Spinner } from '../components/basics.tsx';
-import { FileDrop, FileList } from '../components/forms.tsx';
+import { Field, FileDrop, FileList } from '../components/forms.tsx';
 import { ReportView } from '../components/report.tsx';
 import { useTakeOverFocus } from '../lib/focus.ts';
 import { localTime, zoneOf } from '../lib/format.ts';
@@ -22,6 +22,7 @@ export function VerifyPage() {
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [files, setFiles] = useState<LocalFile[]>([]);
+  const [buyerKey, setBuyerKey] = useState('');
 
   /** People drop everything at once, so a receipt is recognised wherever it lands. */
   const take = (dropped: LocalFile[]) => {
@@ -67,6 +68,27 @@ export function VerifyPage() {
               />
             )}
             {problem && <Notice tone="fail" title={problem} />}
+            {receipt && (
+              <Field
+                label="Key of the buyer"
+                hint="Optional. Paste the key that the buyer has published. It shows whether the round is really theirs."
+                problem={
+                  buyerKey.trim() && !parseFingerprint(buyerKey) ? 'A key has 16 characters: 07B4 A30C DBD5 91E4' : null
+                }
+              >
+                {(ids) => (
+                  <input
+                    {...ids}
+                    className="input"
+                    value={buyerKey}
+                    maxLength={40}
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(event) => setBuyerKey(event.target.value)}
+                  />
+                )}
+              </Field>
+            )}
           </section>
           <section>
             <h2>2. Files</h2>
@@ -88,7 +110,13 @@ export function VerifyPage() {
             No receipt at hand? <Link to="/demo">The demonstration</Link> has one, with original and modified files.
           </p>
         </div>
-        <div className="verify__result">{receipt ? <Result receipt={receipt} files={files} /> : <Placeholder />}</div>
+        <div className="verify__result">
+          {receipt ? (
+            <Result receipt={receipt} files={files} buyerFingerprint={parseFingerprint(buyerKey)} />
+          ) : (
+            <Placeholder />
+          )}
+        </div>
       </div>
     </div>
   );
@@ -151,16 +179,25 @@ function ReceiptCard({ receipt, onRemove }: { receipt: Receipt; onRemove: () => 
   );
 }
 
-function Result({ receipt, files }: { receipt: Receipt; files: LocalFile[] }) {
+function Result({
+  receipt,
+  files,
+  buyerFingerprint,
+}: {
+  receipt: Receipt;
+  files: LocalFile[];
+  buyerFingerprint: string | null;
+}) {
   const { api } = useSession();
   const { data, error } = useQuery({
     // The whole receipt, because two receipts of one record can differ in what they claim and prove.
-    queryKey: ['verify', receipt, files.map((file) => `${file.entry.name}/${file.entry.sha256}`)],
+    queryKey: ['verify', receipt, files.map((file) => `${file.entry.name}/${file.entry.sha256}`), buyerFingerprint],
     queryFn: () =>
       verifyOnline(
         api,
         receipt,
         files.map((file) => file.entry),
+        buyerFingerprint,
       ),
     refetchInterval: (query) => (query.state.data?.verdict.code === 'confirming' ? 10_000 : false),
   });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { newSecret } from '../../protocol/keys.ts';
+import { newSecret, tokenHash } from '../../protocol/keys.ts';
 import { key32 } from '../../protocol/manifest.ts';
 import { receiptSchema } from '../../protocol/receipt.ts';
 import type { BidReceipt } from '../../protocol/receipt.ts';
@@ -11,6 +11,8 @@ import type { BidReceipt } from '../../protocol/receipt.ts';
 const WORKSPACE = 'qalyp.workspace';
 const INVITATIONS = 'qalyp.invitations';
 const BUYER_NAME = 'qalyp.buyer-name';
+/** Says which workspace has a key file, without its secret. */
+const SAVED_KEY = 'qalyp.saved-key';
 
 const keyFileSchema = z.strictObject({
   format: z.literal('qalyp-proof-workspace/1'),
@@ -62,9 +64,15 @@ export const workspace = {
     write(WORKSPACE, secret);
     return secret;
   },
+  /** The contents of the key file. From now on the interface does not remind of it any more. */
   keyFile(): string {
-    const file = { format: 'qalyp-proof-workspace/1', secret: workspace.ensure(), savedAt: new Date().toISOString() };
-    return JSON.stringify(file, null, 2);
+    const secret = workspace.ensure();
+    write(SAVED_KEY, tokenHash(secret).slice(0, 16));
+    return JSON.stringify({ format: 'qalyp-proof-workspace/1', secret, savedAt: new Date().toISOString() }, null, 2);
+  },
+  hasKeyFile(): boolean {
+    const secret = workspace.secret();
+    return secret !== null && read(SAVED_KEY) === tokenHash(secret).slice(0, 16);
   },
   /** The secret in a key file, or `null` when the file is something else. */
   readKeyFile(text: string): string | null {

@@ -436,8 +436,8 @@ function SealForm({
           checked={!automatic}
           onSelect={() => setAutomatic(false)}
         >
-          Nothing is uploaded now. After closing you return to this link and open the bid. Choose this if you do not
-          want to rely on Qalyp to hold it back.
+          Nothing is uploaded now. After closing you return to this link and open the bid. Choose this if the buyer runs
+          this server, or if you do not want to rely on Qalyp to hold the proposal back.
         </Option>
       </fieldset>
       <fieldset>

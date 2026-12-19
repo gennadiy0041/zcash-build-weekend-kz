@@ -8,28 +8,20 @@ import { Supplier } from '../../client/supplier.ts';
 import { verifyOnline } from '../../client/verifier.ts';
 import { newSecret } from '../../protocol/keys.ts';
 import type { Receipt } from '../../protocol/receipt.ts';
-import { readInbox, termsOf } from '../../protocol/records.ts';
+import { FIRST_BLOCK, readInbox, termsOf } from '../../protocol/records.ts';
 import type { Inbox } from '../../protocol/records.ts';
 import type { DemoRound } from '../../shared/api.ts';
 import { Announcement, CopyField, Notice, Source, Spinner } from '../components/basics.tsx';
 import { FileDrop } from '../components/forms.tsx';
-import { marksOf, outcomeOfRecords, recordOf, Register } from '../components/register.tsx';
-import type { RegisterRow } from '../components/register.tsx';
 import { ReportView } from '../components/report.tsx';
+import { SampleRegister, useSampleRound } from '../components/sample-register.tsx';
 import { explorerLink, fileSize, integer, localTime, plural, zoneOf } from '../lib/format.ts';
 import { messageOf, useTitle } from '../lib/hooks.ts';
 import { useSession } from '../session.tsx';
 
 export function DemoPage() {
   useTitle('Demonstration');
-  const { api } = useSession();
-  const { data: demo, error } = useQuery({
-    queryKey: ['demo'],
-    queryFn: api.demo,
-    staleTime: Infinity,
-    // The first answer may be saved evidence. Ask again until the server has read Zcash.
-    refetchInterval: (query) => (query.state.data?.evidence.source === 'snapshot' ? 4_000 : false),
-  });
+  const { data: demo, error } = useSampleRound();
   if (demo) return <Demonstration demo={demo} />;
   return (
     <div className="page">
@@ -68,7 +60,7 @@ function Demonstration({ demo }: { demo: DemoRound }) {
         </header>
         <Trial demo={demo} inbox={inbox} />
       </div>
-      <Everybody demo={demo} inbox={inbox} />
+      <Everybody demo={demo} />
       <Yourself demo={demo} inbox={inbox} />
     </>
   );
@@ -291,8 +283,6 @@ function Copies({ trick, files }: { trick: Trick; files: LocalFile[] }) {
   );
 }
 
-const PEOPLE = { from: 'receipt', text: 'From the published files', short: 'Published files' } as const;
-
 /** The place is reserved before the pictures arrive, so the verdict below does not jump. */
 const PREVIEW_SIZE = { proposal: { width: 1360, height: 148 }, requirements: { width: 1300, height: 168 } } as const;
 
@@ -321,44 +311,8 @@ function Papers({ wording }: { wording: NonNullable<Trick['wording']> }) {
 
 // Register ---------------------------------------------------------------------------------------
 
-function Everybody({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
-  const { manifest } = demo.round.receipt.opening;
-  const sealed = inbox.roundRecord;
-  const rows: RegisterRow[] = [
-    {
-      id: 'requirements',
-      name: manifest.buyer.name,
-      note: 'Buyer, sealed requirements',
-      marks: sealed?.blockTime ? [{ time: sealed.blockTime, kind: 'counts' }] : [],
-      empty: 'Nothing recorded',
-      record:
-        sealed?.blockTime && sealed.height
-          ? { seal: sealed.record.commitment, time: sealed.blockTime, height: sealed.height, faded: false }
-          : null,
-      outcome: { glyph: 'fits', tone: 'is-pass', title: 'Sealed', note: 'Fixed for both sides' },
-      fixed: true,
-    },
-    ...demo.suppliers.map(({ name, bids }): RegisterRow => {
-      const key = bids[0]?.receipt.opening.manifest.supplier.signingKey;
-      const records = key ? (inbox.bids.get(key) ?? []) : [];
-      return {
-        id: name,
-        name,
-        note: plural(records.length, 'record'),
-        marks: marksOf(records),
-        empty: 'Nothing recorded',
-        record: recordOf(records),
-        outcome: outcomeOfRecords(records, manifest.deadline) ?? {
-          glyph: 'none',
-          tone: 'is-muted',
-          title: 'No record',
-          note: 'Nothing to verify',
-        },
-        fixed: true,
-      };
-    }),
-  ];
-  const { auditKey, opening } = demo.round.receipt;
+function Everybody({ demo }: { demo: DemoRound }) {
+  const { auditKey } = demo.round.receipt;
   return (
     <section>
       <div className="section-head">
@@ -369,7 +323,7 @@ function Everybody({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
         </p>
       </div>
       <div className="desk">
-        <Register people={PEOPLE} rows={rows} deadline={manifest.deadline} />
+        <SampleRegister demo={demo} />
       </div>
       <div className="audit">
         <div>
@@ -384,7 +338,7 @@ function Everybody({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
           {auditKey && <CopyField value={auditKey} label="audit key" />}
           <Source from="zcash">
             {demo.evidence.source === 'live'
-              ? `Read from Zcash at ${localTime(Date.parse(demo.evidence.observedAt) / 1000)}, blocks ${integer(opening.manifest.fromHeight)} to ${integer(demo.evidence.tipHeight)}`
+              ? `Zcash, read by this server at ${localTime(Date.parse(demo.evidence.observedAt) / 1000)}, blocks ${integer(FIRST_BLOCK)} to ${integer(demo.evidence.tipHeight)}`
               : 'Saved evidence. The server is reading Zcash right now.'}
           </Source>
         </div>

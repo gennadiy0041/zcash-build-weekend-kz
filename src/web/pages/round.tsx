@@ -30,6 +30,7 @@ import { Seal } from '../components/seal.tsx';
 import { useTakeOverFocus } from '../lib/focus.ts';
 import { explorerLink, integer, localTime, plural, shorten, zoneOf } from '../lib/format.ts';
 import { fileSlug, messageOf, saveFile, useTask, useTitle } from '../lib/hooks.ts';
+import { workspace } from '../lib/storage.ts';
 import { useSession } from '../session.tsx';
 
 /** One line of the register: an invited supplier with everything the chain says about it. */
@@ -147,7 +148,7 @@ function RoundView({ round, problem }: { round: OpenedRound; problem: string | n
               <p>
                 {round.phase === 'open'
                   ? 'You can invite suppliers now. They see the requirements as soon as the record is in a block.'
-                  : 'The record did not reach Zcash before the deadline, so this round did not take place. No supplier has seen the requirements.'}
+                  : 'The record did not reach Zcash before the deadline, so this round did not take place. No supplier has seen the requirements. You can use your free round or your payment for another one.'}
               </p>
             </div>
             <SealProgress seal={round.seal} phase={round.phase} />
@@ -161,10 +162,11 @@ function RoundView({ round, problem }: { round: OpenedRound; problem: string | n
             let in. Open a new round.
           </Notice>
         )}
+        <KeyReminder />
         {round.phase === 'closing' && (
           <Notice tone="wait" title="The deadline has passed. The chain is closing the round.">
-            The next block could still carry an earlier time. When the median of the last 11 block times reaches the
-            deadline, usually after about three minutes, nothing more can arrive on time.
+            The next block could still carry an earlier time, and the newest blocks could still be replaced. Usually
+            after about seven minutes neither can bring a bid in time any more.
           </Notice>
         )}
       </div>
@@ -263,6 +265,30 @@ function RoundView({ round, problem }: { round: OpenedRound; problem: string | n
       </div>
       <InviteDialog round={round} open={inviting} onClose={() => setInviting(false)} />
     </>
+  );
+}
+
+/** Losing the key means losing every proposal, so the reminder stays until there is a key file. */
+function KeyReminder() {
+  const [saved, setSaved] = useState(workspace.hasKeyFile);
+  if (saved) return null;
+  return (
+    <Notice tone="wait" title="Save your key file">
+      <p>
+        Only this browser can open the proposals of your rounds. If its data is cleared, nobody can open them any more,
+        not even we.
+      </p>
+      <button
+        type="button"
+        className="button button--small"
+        onClick={() => {
+          saveFile('qalyp-workspace-key.json', workspace.keyFile());
+          setSaved(true);
+        }}
+      >
+        Save the key file
+      </button>
+    </Notice>
   );
 }
 

@@ -4,6 +4,7 @@ import { sha256Hex, toBase64url, utf8 } from '../../protocol/bytes.ts';
 import { countDifferences } from '../../protocol/dots.ts';
 import { Glyph, Source } from '../components/basics.tsx';
 import { Segments } from '../components/forms.tsx';
+import { SampleRegister, useSampleRound } from '../components/sample-register.tsx';
 import { SealField } from '../components/seal.tsx';
 import { coins, dollars } from '../lib/format.ts';
 import { useTitle } from '../lib/hooks.ts';
@@ -18,16 +19,18 @@ export function HomePage() {
   return (
     <>
       <Hero />
-      <Sources />
+      <Facts />
+      <FinishedRound />
       <Steps />
       <Comparison />
+      <Sources />
       <Pricing />
       <Questions />
       <section className="closing">
         <h2>See it fail first</h2>
         <p>
-          The demonstration uses a real round that was recorded on Zcash testnet. Open the modified quote and watch the
-          same record reject it.
+          Open the modified quote of the sample round and watch the record on Zcash reject it. It takes a minute and
+          needs no account.
         </p>
         <div className="actions">
           <Link className="button" to="/demo">
@@ -110,8 +113,9 @@ function Hero() {
           Verifiable deadlines.
         </h1>
         <p className="lead">
-          Qalyp Proof runs sealed competitive rounds. Buyer and suppliers seal their exact documents on Zcash before the
-          deadline. Afterwards anyone with a receipt can check that nothing changed.
+          For foundations, grant programmes and companies that choose contractors by sealed offers. Everybody seals the
+          exact documents on Zcash before the deadline. Afterwards both sides can check which offers came in time, and
+          that nobody changed a word.
         </p>
         <div className="actions">
           <Link className="button" to="/rounds/new">
@@ -121,7 +125,10 @@ function Hero() {
             Try to change a real deal
           </Link>
         </div>
-        <p className="fine">Verification is free. The first round is free. Runs on Zcash testnet.</p>
+        <p className="fine">
+          Zcash is a public ledger with encrypted entries: it fixes the time, and outsiders cannot read what was sealed.
+          The first round is free. This release runs on the Zcash test network.
+        </p>
       </div>
       <div className="hero__try">
         <div className="hero__try-head">
@@ -264,6 +271,68 @@ function CharacterBoxes({
   );
 }
 
+// The problem ------------------------------------------------------------------------------------
+
+const AUDIT =
+  'https://cag.gov.in/webroot/uploads/download_audit_report/2025/Report-of-the-CAG_e-Procurement_Government-of-Odisha-068d4e08b303b21.95073538.pdf';
+
+function Facts() {
+  return (
+    <section className="facts" aria-label="What goes wrong today">
+      <h2>What goes wrong when one side keeps the records</h2>
+      <dl>
+        <div>
+          <dt>228 late bids</dt>
+          <dd>
+            were recorded after closing time in the tender portal of one Indian state.{' '}
+            <a href={AUDIT} target="_blank" rel="noreferrer">
+              National auditor of India
+            </a>
+          </dd>
+        </div>
+        <div>
+          <dt>1 auction in 11</dt>
+          <dd>
+            had leaked prices before the deadline, estimates a study of 600,000 purchases in Russia.{' '}
+            <a href="https://arxiv.org/abs/1903.00261" target="_blank" rel="noreferrer">
+              arXiv 1903.00261
+            </a>
+          </dd>
+        </div>
+        <div>
+          <dt>1 changed byte</dt>
+          <dd>
+            turns $15,000 into $19,000 in a PDF file. The name and the size stay the same.{' '}
+            <Link to="/demo">Try it</Link>
+          </dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+// A finished round -------------------------------------------------------------------------------
+
+/** The sample round, or nothing at all while this server cannot supply it. */
+function FinishedRound() {
+  const { data: demo } = useSampleRound();
+  if (!demo) return null;
+  return (
+    <section>
+      <div className="section-head">
+        <h2>One look at a finished round</h2>
+        <p>
+          The black line is the deadline. One supplier replaced a bid, one was too late, and one sent nothing. The
+          companies are invented. The records are real, on the Zcash test network.
+        </p>
+      </div>
+      <div className="desk">
+        <SampleRegister demo={demo} />
+      </div>
+    </section>
+  );
+}
+
 // Sources ----------------------------------------------------------------------------------------
 
 function Sources() {
@@ -281,7 +350,10 @@ function Sources() {
           <dt>
             <Source from="zcash" />
           </dt>
-          <dd>Blocks, block times and the encrypted memos that the read-only key of one round opens.</dd>
+          <dd>
+            Blocks, their times and the encrypted memos of one round. A second source, or the command line verifier,
+            reads the same without us.
+          </dd>
         </div>
         <div>
           <dt>
@@ -314,7 +386,7 @@ const STEPS = [
   },
   {
     title: 'The chain closes the round',
-    text: 'When the median time of the last 11 blocks reaches the deadline, no later block can hold an on-time bid. Only then are the encrypted proposals released to the buyer.',
+    text: 'When the blocks of Zcash have passed the deadline for good, no bid can be on time any more. Only then are the encrypted proposals released to the buyer.',
     from: 'zcash',
   },
 ] as const;
@@ -457,7 +529,7 @@ function Pricing() {
             <li>Records paid by Qalyp</li>
           </ul>
           <Link className="button button--quiet" to="/rounds/new">
-            Open a round
+            Open a free round
           </Link>
         </article>
         <article>
@@ -475,8 +547,8 @@ function Pricing() {
               </li>
             )}
           </ul>
-          <Link className="button" to="/rounds/new">
-            Open a round
+          <Link className="button" to="/rounds/new?plan=paid">
+            Open a larger round
           </Link>
         </article>
         <article>
@@ -490,8 +562,8 @@ function Pricing() {
             <li>Runs through Overpay, only on text you approve</li>
             {review && <li>On testnet: {coins(review.zatoshis)}</li>}
           </ul>
-          <Link className="button button--quiet" to="/rounds/new">
-            Use it in a new round
+          <Link className="button button--quiet" to="/review">
+            Check a request
           </Link>
         </article>
         <article>
@@ -527,7 +599,7 @@ const QUESTIONS = [
   {
     question: 'Do suppliers need a Zcash wallet?',
     answer:
-      'No, as long as the paying wallet of this server has coins: it sends the records and pays the network fee. A supplier who wants to be independent of us can always pay from an own wallet, with a payment link or a QR code.',
+      'No, as long as the paying wallet of this server has coins: it sends the records and pays the network fee. A supplier who wants to be independent of us can always pay from their own wallet, with a payment link or a QR code.',
   },
   {
     question: 'Who can read the documents?',

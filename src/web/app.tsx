@@ -26,6 +26,7 @@ const router = createBrowserRouter([
       { path: '/', element: <HomePage /> },
       { path: '/demo', lazy: async () => ({ Component: (await import('./pages/demo.tsx')).DemoPage }) },
       { path: '/verify', lazy: async () => ({ Component: (await import('./pages/verify.tsx')).VerifyPage }) },
+      { path: '/review', lazy: async () => ({ Component: (await import('./pages/review.tsx')).ReviewPage }) },
       { path: '/security', lazy: async () => ({ Component: (await import('./pages/security.tsx')).SecurityPage }) },
       { path: '/rounds', lazy: async () => ({ Component: (await import('./pages/rounds.tsx')).RoundsPage }) },
       { path: '/rounds/new', lazy: async () => ({ Component: (await import('./pages/new-round.tsx')).NewRoundPage }) },
@@ -99,6 +100,7 @@ function Broken() {
 const LINKS = [
   { to: '/demo', label: 'Demonstration' },
   { to: '/verify', label: 'Verify' },
+  { to: '/review', label: 'Review' },
   { to: '/security', label: 'Security' },
   { to: '/rounds', label: 'Rounds' },
 ];

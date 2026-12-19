@@ -115,7 +115,7 @@ export function Register({
               <span className={people.from === 'server' ? 'group group--server' : 'group'}>{people.text}</span>
             </th>
             <th colSpan={2}>
-              <span className="group group--zcash">Read from Zcash</span>
+              <span className="group group--zcash">Zcash, read by this server</span>
             </th>
             <th>
               <span className="group">Computed on this device</span>

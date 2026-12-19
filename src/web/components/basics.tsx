@@ -6,7 +6,7 @@ import { useCopy } from '../lib/hooks.ts';
 const SOURCES: { [P in Provenance]: { className: string; text: string } } = {
   device: { className: 'source', text: 'Computed on this device' },
   receipt: { className: 'source', text: 'From the receipt' },
-  zcash: { className: 'source source--zcash', text: 'Read from Zcash' },
+  zcash: { className: 'source source--zcash', text: 'Zcash, read by this server' },
   server: { className: 'source source--server', text: 'Reported by Qalyp server' },
 };
 

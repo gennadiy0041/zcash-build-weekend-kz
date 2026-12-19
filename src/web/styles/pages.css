@@ -364,13 +364,57 @@
   }
 }
 
+/* Start page: the problem ------------------------------------------------------------------ */
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 0 var(--edge);
+  border-bottom: 1px solid var(--rule);
+}
+
+.facts h2,
+.facts dl > div {
+  padding: 32px 24px 36px 0;
+}
+
+.facts dl {
+  display: contents;
+}
+
+.facts dl > div {
+  padding-left: 24px;
+  border-left: 1px solid var(--rule);
+}
+
+.facts h2 {
+  max-width: 13em;
+  font-size: 20px;
+  line-height: 26px;
+  letter-spacing: -0.01em;
+}
+
+.facts dt {
+  font-size: 30px;
+  font-weight: 650;
+  line-height: 34px;
+  letter-spacing: -0.025em;
+}
+
+.facts dd {
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 15px;
+  line-height: 22px;
+}
+
 /* Start page: where facts come from -------------------------------------------------------- */
 
 .key {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 0 var(--edge);
-  border-bottom: 1px solid var(--rule);
+  border-block: 1px solid var(--rule);
 }
 
 .key h2,
@@ -525,7 +569,7 @@
 
 .compare > .fine {
   max-width: 62em;
-  padding: 18px var(--edge) 0;
+  padding: 18px var(--edge) 72px;
 }
 
 /* Start page: prices ----------------------------------------------------------------------- */
@@ -647,17 +691,17 @@
 }
 
 @media (max-width: 1119px) {
-  .key {
+  :is(.key, .facts) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .key h2 {
+  :is(.key, .facts) h2 {
     grid-column: 1 / -1;
     max-width: none;
     padding-bottom: 0;
   }
 
-  .key dl > div:first-child {
+  :is(.key, .facts) dl > div:first-child {
     padding-left: 0;
     border-left: 0;
   }
@@ -688,18 +732,19 @@
 
 @media (max-width: 899px) {
   .key,
+  .facts,
   .questions,
   .closing {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .key dl > div {
+  :is(.key, .facts) dl > div {
     padding: 18px 0;
     border-top: 1px solid var(--rule);
     border-left: 0;
   }
 
-  .key dl > div:first-child {
+  :is(.key, .facts) dl > div:first-child {
     border-top: 0;
   }
 
@@ -2700,5 +2745,35 @@
   .timeline__cut,
   .group::after {
     forced-color-adjust: none;
+  }
+}
+
+/* Review of a request ---------------------------------------------------------------------- */
+
+.example .section-head {
+  padding-inline: 0;
+}
+
+.example .review {
+  padding: 32px;
+  border: 1px solid var(--rule-2);
+  background: var(--plate);
+}
+
+.example__proof {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 16px 48px;
+  margin: 28px 0;
+}
+
+@media (max-width: 899px) {
+  .example .review {
+    padding: 20px 16px;
+  }
+
+  .example__proof {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

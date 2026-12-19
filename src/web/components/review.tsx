@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { ApiError } from '../../client/api.ts';
 import type { LocalFile } from '../../client/files.ts';
 import { fromUtf8 } from '../../protocol/bytes.ts';
@@ -33,7 +34,7 @@ export function RequirementsReview({ files }: { files: readonly LocalFile[] }) {
           <h2>Review before sealing</h2>
           <p>
             Optional. An AI model looks for unclear and missing terms, and drafts an evaluation checklist. After sealing
-            it is too late to fix them.
+            it is too late to fix them. <Link to="/review#example">See a real example</Link>.
           </p>
         </div>
         {!open && assistant?.available && (
@@ -45,12 +46,12 @@ export function RequirementsReview({ files }: { files: readonly LocalFile[] }) {
       {assistant && !assistant.available && (
         <p className="fine">The assistant is not set up on this server. Everything else works without it.</p>
       )}
-      {open && assistant?.available && <Workspace files={files} model={assistant.model ?? ''} />}
+      {open && assistant?.available && <ReviewWorkspace files={files} model={assistant.model ?? ''} />}
     </section>
   );
 }
 
-function Workspace({ files, model }: { files: readonly LocalFile[]; model: string }) {
+export function ReviewWorkspace({ files, model }: { files: readonly LocalFile[]; model: string }) {
   const { api, ensureBuyer } = useSession();
   const queries = useQueryClient();
   const { data: prices } = usePrices();
@@ -102,7 +103,7 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
   if (state === 'done' && review.data?.review) {
     return (
       <>
-        <Result response={review.data} review={review.data.review} />
+        <ReviewResult response={review.data} review={review.data.review} />
         <div className="actions">
           <button type="button" className="button button--quiet" onClick={putAside}>
             Review another text
@@ -216,7 +217,7 @@ const SEVERITY: { [S in ReviewFinding['severity']]: string } = {
 };
 const KIND: { [K in ReviewFinding['kind']]: string } = { ambiguity: 'Unclear', missing: 'Missing', risk: 'Risk' };
 
-function Result({ response, review }: { response: ReviewResponse; review: Review }) {
+export function ReviewResult({ response, review }: { response: ReviewResponse; review: Review }) {
   const checklist = review.checklist.map((item) => `${item.weight}%  ${item.criterion}: ${item.evidence}`).join('\n');
   return (
     <div className="review__result">

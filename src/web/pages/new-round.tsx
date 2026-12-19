@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { checkFiles, mergeFiles } from '../../client/files.ts';
 import type { LocalFile } from '../../client/files.ts';
 import { LIMITS } from '../../protocol/manifest.ts';
@@ -35,6 +35,7 @@ const fromInput = (value: string): number | null => {
 export function NewRoundPage() {
   useTitle('Open a round');
   const navigate = useNavigate();
+  const [parameters] = useSearchParams();
   const queries = useQueryClient();
   const { api, buyer, ensureBuyer } = useSession();
   const status = useStatus();
@@ -45,6 +46,7 @@ export function NewRoundPage() {
   const [files, setFiles] = useState<LocalFile[]>([]);
   const [deadlineText, setDeadlineText] = useState(() => toInput(Math.floor(Date.now() / 1000) + 7 * 24 * 60 * MINUTE));
   const [chosenMethod, setMethod] = useState<'relay' | 'wallet' | null>(null);
+  const [chosenPlan, setPlan] = useState<'free' | 'paid' | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const sealing = useTask();
 
@@ -53,9 +55,15 @@ export function NewRoundPage() {
     queryFn: () => api.allowance(buyer!.token),
     enabled: buyer !== null,
   });
-  const needsPayment = allowance.data?.freeRounds === 0;
   const { orders, create: createOrder } = useOrders('round');
-  const orderId = needsPayment ? (orders.find((candidate) => candidate.status !== 'used')?.id ?? null) : null;
+  const openOrder = orders.find((candidate) => candidate.status !== 'used')?.id ?? null;
+  const billing = status.data?.billing;
+  const freeLeft = allowance.data ? allowance.data.freeRounds !== 0 : true;
+  // Somebody who has paid, or comes from the price list, has already chosen.
+  const suggested = openOrder !== null || parameters.get('plan') === 'paid' ? 'paid' : 'free';
+  const plan = freeLeft ? (chosenPlan ?? suggested) : 'paid';
+  const needsPayment = billing?.enabled === true && plan === 'paid';
+  const orderId = needsPayment ? openOrder : null;
   const order = useOrder(orderId);
   const paid = order.data?.status === 'paid';
 
@@ -77,6 +85,7 @@ export function NewRoundPage() {
   };
   const valid = Object.values(problems).every((problem) => problem === null);
   const chainReady = status.data?.chain.state === 'ready';
+  const price = usePrices().data?.prices.find((entry) => entry.product === 'round');
 
   const submit = () => {
     setSubmitted(true);
@@ -194,6 +203,36 @@ export function NewRoundPage() {
             </div>
           </section>
 
+          {billing?.enabled && (
+            <section className="form__section">
+              <h2>Size of the round</h2>
+              <fieldset>
+                <legend className="visually-hidden">Number of suppliers</legend>
+                <Option
+                  name="plan"
+                  title={`Up to ${billing.freeInvitations} suppliers, free`}
+                  checked={plan === 'free'}
+                  disabled={!freeLeft}
+                  onSelect={() => setPlan('free')}
+                >
+                  {freeLeft
+                    ? 'One round for every new customer. Nothing is left out.'
+                    : 'You have used your free round.'}
+                </Option>
+                <Option
+                  name="plan"
+                  title={`Up to ${billing.paidInvitations} suppliers, ${dollars(price?.listCents ?? 4_900)}`}
+                  checked={plan === 'paid'}
+                  onSelect={() => setPlan('paid')}
+                >
+                  Paid in shielded ZEC, to an address made for this order.
+                  {price && ` On testnet ${price.testnetPercent}% of the price: ${coins(price.zatoshis)}.`}
+                </Option>
+              </fieldset>
+              {needsPayment && <RoundPayment orderId={orderId} onCreate={createOrder} />}
+            </section>
+          )}
+
           <RequirementsReview files={files} />
 
           <section className="form__section">
@@ -221,8 +260,6 @@ export function NewRoundPage() {
               </Option>
             </fieldset>
           </section>
-
-          {needsPayment && <RoundPayment orderId={orderId} onCreate={createOrder} />}
 
           {sealing.problem && <Notice tone="fail" title={sealing.problem} />}
           {submitted && !valid && <Notice tone="fail" title="Some fields above still need your attention." />}
@@ -268,35 +305,22 @@ function DeadlineHint({ deadline, lead }: { deadline: number; lead: number }) {
 }
 
 function RoundPayment({ orderId, onCreate }: { orderId: string | null; onCreate: () => Promise<void> }) {
-  const { data: prices } = usePrices();
   const creating = useTask();
   const order = useOrder(orderId);
-  const price = prices?.prices.find((entry) => entry.product === 'round');
+  if (order.data) return <PayOrder order={order.data} />;
   return (
-    <section className="form__section">
-      <h2>Payment</h2>
-      {order.data ? (
-        <PayOrder order={order.data} />
-      ) : (
-        <>
-          <p>
-            Your first round was free. A round with up to 10 suppliers costs {dollars(price?.listCents ?? 4_900)}
-            {price && <>, on testnet {coins(price.zatoshis)}</>}. You pay in shielded ZEC, to an address made for this
-            order.
-          </p>
-          <button
-            type="button"
-            className="button button--quiet"
-            disabled={creating.running}
-            onClick={() => void creating.run(onCreate)}
-          >
-            {creating.running && <Spinner label="Creating the payment request" />}
-            Create the payment request
-          </button>
-          {creating.problem && <Notice tone="fail" title={creating.problem} />}
-        </>
-      )}
-    </section>
+    <div className="actions">
+      <button
+        type="button"
+        className="button button--quiet"
+        disabled={creating.running}
+        onClick={() => void creating.run(onCreate)}
+      >
+        {creating.running && <Spinner label="Creating the payment request" />}
+        Create the payment request
+      </button>
+      {creating.problem && <Notice tone="fail" title={creating.problem} />}
+    </div>
   );
 }
 
