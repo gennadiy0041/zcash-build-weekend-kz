@@ -11,6 +11,8 @@ export default defineConfig({
     outDir: '../../dist/web',
     emptyOutDir: true,
     target: 'es2022',
+    // The largest part is the PDF library. It is loaded only when somebody asks for a report.
+    chunkSizeWarningLimit: 1_200,
   },
   server: {
     port: 5173,

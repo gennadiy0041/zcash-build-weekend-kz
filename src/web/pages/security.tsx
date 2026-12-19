@@ -37,6 +37,8 @@ const VIEWS: { who: string; note: string; sees: [exists: string, records: string
   },
 ];
 
+const QUESTIONS = ['That a round exists', 'Records', 'Names and titles', 'Files'];
+
 export function SecurityPage() {
   useTitle('Security and privacy');
   return (
@@ -53,10 +55,11 @@ export function SecurityPage() {
             <thead>
               <tr>
                 <td />
-                <th scope="col">That a round exists</th>
-                <th scope="col">Records</th>
-                <th scope="col">Names and titles</th>
-                <th scope="col">Files</th>
+                {QUESTIONS.map((question) => (
+                  <th key={question} scope="col">
+                    {question}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -67,7 +70,9 @@ export function SecurityPage() {
                     <small>{view.note}</small>
                   </th>
                   {view.sees.map((value, index) => (
-                    <td key={index}>{value}</td>
+                    <td key={QUESTIONS[index]} data-label={QUESTIONS[index]}>
+                      {value}
+                    </td>
                   ))}
                 </tr>
               ))}

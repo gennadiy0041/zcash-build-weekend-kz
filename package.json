@@ -18,8 +18,10 @@
     "setup": "tsx --env-file-if-exists=.env src/cli/setup.ts",
     "wallet": "tsx --env-file-if-exists=.env src/cli/wallet.ts",
     "verify": "tsx --env-file-if-exists=.env src/cli/verify.ts",
+    "earnings": "tsx --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/earnings.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:live": "vitest run --config vitest.live.config.ts"
   },
   "dependencies": {
     "@expo-google-fonts/golos-text": "0.4.2",

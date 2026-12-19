@@ -1248,6 +1248,32 @@
   line-height: 22px;
 }
 
+.papers {
+  display: grid;
+  gap: 10px;
+}
+
+.papers figure {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.papers figcaption {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* Paper stays white in both themes. */
+.papers img {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--rule-2);
+  background: #fff;
+}
+
 .audit {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1343,6 +1369,11 @@
 
   .trial__result .copies :is(th, td):nth-child(3) {
     display: revert;
+  }
+
+  .papers figure {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
   }
 }
 
@@ -2612,6 +2643,39 @@
   .prose__columns,
   .answers > div {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .views thead {
+    display: none;
+  }
+
+  .views {
+    min-width: 0;
+  }
+
+  .views :is(tbody, tr, th, td),
+  .views {
+    display: block;
+  }
+
+  .views tbody tr {
+    padding: 18px 0 12px;
+  }
+
+  .views tr > :nth-child(n) {
+    width: auto;
+    padding: 0 var(--edge) 8px;
+  }
+
+  .views td {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 12px;
+  }
+
+  .views td::before {
+    content: attr(data-label);
+    color: var(--ink-3);
   }
 }
 

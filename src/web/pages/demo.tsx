@@ -82,8 +82,8 @@ type Trick = {
   receipt: Receipt;
   /** Sample files to check. `null` when the visitor brings one. */
   files: string[] | null;
-  /** The words in which the two copies differ. */
-  wording?: { label: string; sealed: string; here: string };
+  /** The words in which the two copies differ, and where a picture of that line is. */
+  wording?: { label: string; sealed: string; here: string; document: 'proposal' | 'requirements' };
 };
 
 /** Finds the sample receipts by what happened to them, so the texts cannot disagree with the chain. */
@@ -97,7 +97,7 @@ function tricksOf(demo: DemoRound, inbox: Inbox): Trick[] {
   const quote = bids[0]!;
   const late = standing('late');
   const older = standing('superseded');
-  const price = { label: 'Price', sealed: '$15,000' };
+  const price = { label: 'Price', sealed: '$15,000', document: 'proposal' } as const;
   const tricks: Trick[] = [
     {
       id: 'nothing',
@@ -121,7 +121,7 @@ function tricksOf(demo: DemoRound, inbox: Inbox): Trick[] {
       text: 'The buyer swaps the requirements after the bids have arrived.',
       receipt: round.receipt,
       files: ['documents/modified/requirements.pdf'],
-      wording: { label: 'Support', sealed: '30 days', here: '90 days' },
+      wording: { label: 'Support', sealed: '30 days', here: '90 days', document: 'requirements' },
     },
   ];
   if (late) {
@@ -220,46 +220,68 @@ function Trial({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
   );
 }
 
-/** The sealed file and the file at hand, side by side, as a person would compare them. */
+/** The sealed file and the file at hand, as a person would compare them. */
 function Copies({ trick, files }: { trick: Trick; files: LocalFile[] }) {
   const sealed = trick.receipt.opening.manifest.documents[0]!;
   const file = files[0]!.entry;
   const { wording } = trick;
   const path = trick.files?.[0];
   return (
-    <table className="copies">
-      <thead>
-        <tr>
-          <td />
-          <th scope="col">File</th>
-          <th scope="col">Size</th>
-          {wording && <th scope="col">{wording.label}</th>}
-          {path && <td />}
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <th scope="row">Sealed</th>
-          <td>{sealed.name}</td>
-          <td>{fileSize(sealed.size)}</td>
-          {wording && <td className="mono">{wording.sealed}</td>}
-          {path && <td />}
-        </tr>
-        <tr>
-          <th scope="row">This copy</th>
-          <td>{file.name}</td>
-          <td>{fileSize(file.size)}</td>
-          {wording && <td className={`mono ${wording.here === wording.sealed ? '' : 'is-fail'}`}>{wording.here}</td>}
-          {path && (
-            <td>
-              <a href={`/samples/${path}`} target="_blank" rel="noreferrer">
-                Open the PDF
-              </a>
-            </td>
-          )}
-        </tr>
-      </tbody>
-    </table>
+    <>
+      {wording && <Papers wording={wording} />}
+      <table className="copies">
+        <thead>
+          <tr>
+            <td />
+            <th scope="col">File</th>
+            <th scope="col">Size</th>
+            {wording && <th scope="col">{wording.label}</th>}
+            {path && <td />}
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Sealed</th>
+            <td>{sealed.name}</td>
+            <td>{fileSize(sealed.size)}</td>
+            {wording && <td className="mono">{wording.sealed}</td>}
+            {path && <td />}
+          </tr>
+          <tr>
+            <th scope="row">This copy</th>
+            <td>{file.name}</td>
+            <td>{fileSize(file.size)}</td>
+            {wording && <td className={`mono ${wording.here === wording.sealed ? '' : 'is-fail'}`}>{wording.here}</td>}
+            {path && (
+              <td>
+                <a href={`/samples/${path}`} target="_blank" rel="noreferrer">
+                  Open the PDF
+                </a>
+              </td>
+            )}
+          </tr>
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+/** The decisive line of both documents, cut out of the PDF files. */
+function Papers({ wording }: { wording: NonNullable<Trick['wording']> }) {
+  const { label, sealed, here, document } = wording;
+  const papers = [
+    { title: 'Sealed', text: sealed, version: 'original' },
+    ...(here === sealed ? [] : [{ title: 'This copy', text: here, version: 'modified' }]),
+  ];
+  return (
+    <div className="papers">
+      {papers.map(({ title, text, version }) => (
+        <figure key={version}>
+          <figcaption>{title}</figcaption>
+          <img src={`/samples/documents/previews/${document}-${version}.png`} alt={`${label} in the PDF file: ${text}`} />
+        </figure>
+      ))}
+    </div>
   );
 }
 
@@ -279,7 +301,7 @@ function Everybody({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
         sealed?.blockTime && sealed.height
           ? { seal: sealed.record.commitment, time: sealed.blockTime, height: sealed.height, faded: false }
           : null,
-      outcome: { glyph: 'fits', tone: 'is-pass', title: 'Sealed', note: 'Before the first bid' },
+      outcome: { glyph: 'fits', tone: 'is-pass', title: 'Sealed', note: 'Fixed for both sides' },
       fixed: true,
     },
     ...demo.suppliers.map(({ name, bids }): RegisterRow => {

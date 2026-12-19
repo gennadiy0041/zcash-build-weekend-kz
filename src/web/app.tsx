@@ -3,31 +3,26 @@ import { createBrowserRouter, Link, NavLink, Outlet, RouterProvider, ScrollResto
 import { Logo } from './components/basics.tsx';
 import { integer } from './lib/format.ts';
 import { useStatus } from './session.tsx';
-import { DemoPage } from './pages/demo.tsx';
 import { HomePage } from './pages/home.tsx';
-import { InvitationPage } from './pages/invitation.tsx';
-import { NewRoundPage } from './pages/new-round.tsx';
-import { NotFoundPage } from './pages/not-found.tsx';
-import { RoundPage } from './pages/round.tsx';
-import { RoundsPage } from './pages/rounds.tsx';
-import { SecurityPage } from './pages/security.tsx';
-import { VerifyPage } from './pages/verify.tsx';
 
 const REPOSITORY = 'https://github.com/gennadiy0041/zcash-build-weekend-kz';
 
+/** Pages are loaded when somebody opens them. The start page stays small that way. */
 const router = createBrowserRouter([
   {
     element: <Shell />,
+    HydrateFallback: () => null,
+    ErrorBoundary: Broken,
     children: [
       { path: '/', element: <HomePage /> },
-      { path: '/demo', element: <DemoPage /> },
-      { path: '/verify', element: <VerifyPage /> },
-      { path: '/security', element: <SecurityPage /> },
-      { path: '/rounds', element: <RoundsPage /> },
-      { path: '/rounds/new', element: <NewRoundPage /> },
-      { path: '/rounds/:id', element: <RoundPage /> },
-      { path: '/invitation', element: <InvitationPage /> },
-      { path: '*', element: <NotFoundPage /> },
+      { path: '/demo', lazy: async () => ({ Component: (await import('./pages/demo.tsx')).DemoPage }) },
+      { path: '/verify', lazy: async () => ({ Component: (await import('./pages/verify.tsx')).VerifyPage }) },
+      { path: '/security', lazy: async () => ({ Component: (await import('./pages/security.tsx')).SecurityPage }) },
+      { path: '/rounds', lazy: async () => ({ Component: (await import('./pages/rounds.tsx')).RoundsPage }) },
+      { path: '/rounds/new', lazy: async () => ({ Component: (await import('./pages/new-round.tsx')).NewRoundPage }) },
+      { path: '/rounds/:id', lazy: async () => ({ Component: (await import('./pages/round.tsx')).RoundPage }) },
+      { path: '/invitation', lazy: async () => ({ Component: (await import('./pages/invitation.tsx')).InvitationPage }) },
+      { path: '*', lazy: async () => ({ Component: (await import('./pages/not-found.tsx')).NotFoundPage }) },
     ],
   },
 ]);
@@ -47,6 +42,26 @@ function Shell() {
       <Footer />
       <ScrollRestoration />
     </>
+  );
+}
+
+/** Shown when a page fails, for example because an open tab is older than the server. */
+function Broken() {
+  return (
+    <main className="page">
+      <header className="page__head">
+        <h1>This page could not be shown</h1>
+        <p>Reload it. Your keys and receipts are stored in this browser and are not affected.</p>
+      </header>
+      <div className="actions">
+        <button type="button" className="button" onClick={() => window.location.reload()}>
+          Reload the page
+        </button>
+        <a className="button button--quiet" href="/">
+          Go to the start page
+        </a>
+      </div>
+    </main>
   );
 }
 

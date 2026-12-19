@@ -111,7 +111,7 @@ function Hero() {
         </h1>
         <p className="lead">
           Qalyp Proof runs sealed competitive rounds. Buyer and suppliers seal their exact documents on Zcash before the
-          deadline. Afterwards anyone can prove that nothing changed.
+          deadline. Afterwards anyone with a receipt can check that nothing changed.
         </p>
         <div className="actions">
           <Link className="button" to="/rounds/new">
