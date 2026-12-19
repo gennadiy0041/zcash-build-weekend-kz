@@ -31,7 +31,7 @@ export async function makeRound(options: { secret?: number; salt?: number; requi
     network: 'testnet',
     title: 'Security review of a payments library',
     buyer: {
-      name: 'Northwind Foundation',
+      name: 'Openwissel Foundation',
       signingKey: keys.signing.publicKey,
       sealingKey: await sealingPublicKey(keys.sealingSeed),
     },
@@ -56,7 +56,7 @@ export async function makeBid(round: TestRound, options: { secret?: number; salt
     protocol: PROTOCOL,
     kind: 'bid',
     round: round.commitment,
-    supplier: { name: 'Meridian Software', signingKey: signing.publicKey },
+    supplier: { name: 'Pewter Latch Security', signingKey: signing.publicKey },
     documents: [await entry('proposal.pdf', options.proposal ?? PROPOSAL)],
   };
   const opening: Opening<BidManifest> = { manifest, salt: testSecret(options.salt ?? 11) };
@@ -85,5 +85,5 @@ export function onChain(memo: string, place: Partial<ChainMemo> = {}): ChainMemo
 }
 
 export function evidence(memos: ChainMemo[], tipHeight = 4_762_100): Evidence {
-  return { network: 'testnet', source: 'live', observedAt: '2026-12-19T12:00:00.000Z', tipHeight, memos };
+  return { network: 'testnet', source: 'live', scope: 'inbox', observedAt: '2026-12-19T12:00:00.000Z', tipHeight, memos };
 }

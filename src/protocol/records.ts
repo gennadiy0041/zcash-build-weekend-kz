@@ -18,6 +18,11 @@ export type Evidence = {
   network: 'testnet';
   /** `live`: read from the network by this check. `snapshot`: saved earlier, labelled as such. */
   source: 'live' | 'snapshot';
+  /**
+   * `inbox`: everything that arrived at the round's address, read with a viewing key.
+   * `record`: one record, opened with a delivery proof. Other versions stay unknown.
+   */
+  scope: 'inbox' | 'record';
   observedAt: string;
   tipHeight: number;
   memos: ChainMemo[];

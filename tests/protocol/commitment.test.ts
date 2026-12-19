@@ -20,7 +20,7 @@ const bitsThatDiffer = (a: string, b: string): number => {
 describe('commitment', () => {
   it('matches a fixed value, so old receipts stay verifiable', async () => {
     const { commitment } = await makeRound();
-    expect(commitment).toMatchInlineSnapshot(`"2bhi-nSDVqdwwa07EMMEO2QCRbNXZ3rjuyrvXn2RH7M"`);
+    expect(commitment).toMatchInlineSnapshot(`"ioRLbOSe_ZQTqMZft3kIeDoI6vFAuOD-GGWpN0ERF2k"`);
   });
 
   it('does not depend on the order of the fields', async () => {

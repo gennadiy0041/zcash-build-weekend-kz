@@ -16,7 +16,6 @@ import {
   REQUIREMENTS_CHANGED,
   testSecret,
 } from '../support/fixtures.ts';
-import { supplierKeys } from '../../src/protocol/keys.ts';
 
 const round = await makeRound();
 const bid = await makeBid(round);
@@ -34,7 +33,8 @@ describe('two attempts to change a deal', () => {
   it('verifies the original $15,000 proposal', async () => {
     const report = run({ receipt: bid.receipt, files: [await entry('proposal.pdf', PROPOSAL)] });
     expect(report.verdict.code).toBe('verified');
-    expect(statuses(report)).toEqual({ integrity: 'pass', inclusion: 'pass', deadline: 'pass', identity: 'pass' });
+    expect(statuses(report)).toEqual({ integrity: 'pass', inclusion: 'pass', deadline: 'pass', identity: 'note' });
+    expect(report.seals).toEqual({ recorded: bid.commitment, recomputed: bid.commitment });
   });
 
   it('catches the $19,000 version, which has the same name and size', async () => {
@@ -48,6 +48,8 @@ describe('two attempts to change a deal', () => {
     expect(states).toContainEqual(['Fingerprint of this file', 'differ']);
     // The same record on Zcash stays valid. Only the file is wrong.
     expect(check(report, 'inclusion').status).toBe('pass');
+    expect(report.seals.recorded).toBe(bid.commitment);
+    expect(report.seals.recomputed).not.toBe(bid.commitment);
   });
 
   it('verifies the original requirements with 30 days of support', async () => {
@@ -126,14 +128,10 @@ describe('records on the chain', () => {
 });
 
 describe('identity', () => {
-  it('fails when another key accepted the invitation', async () => {
-    const stranger = supplierKeys(testSecret(77)).signing.publicKey;
-    const report = run({
-      receipt: bid.receipt,
-      files: [await entry('proposal.pdf', PROPOSAL)],
-      invitedKey: stranger,
-    });
-    expect(report.verdict.code).toBe('wrong-key');
+  it('fails when the key never accepted an invitation', async () => {
+    const files = [await entry('proposal.pdf', PROPOSAL)];
+    expect(run({ receipt: bid.receipt, files, signer: 'not-invited' }).verdict.code).toBe('wrong-key');
+    expect(run({ receipt: bid.receipt, files, signer: 'invited' }).verdict.code).toBe('verified');
   });
 
   it('never claims that a legal identity was verified', () => {
@@ -159,7 +157,9 @@ describe('receipts', () => {
   });
 
   it('asks for files when none were given', () => {
-    expect(run({ receipt: bid.receipt }).verdict.code).toBe('incomplete');
+    const report = run({ receipt: bid.receipt });
+    expect(report.verdict.code).toBe('incomplete');
+    expect(report.seals.recomputed).toBeNull();
   });
 
   it.each([

@@ -1,7 +1,10 @@
+import { memoText, orchardReceiver, verifyDisclosure } from '../disclosure/index.ts';
+import type { DisclosureFailure } from '../disclosure/index.ts';
+import { commit } from './commitment.ts';
 import { fingerprint } from './keys.ts';
 import type { DocumentEntry } from './manifest.ts';
 import { checkReceipt } from './receipt.ts';
-import type { Receipt, ReceiptProblem } from './receipt.ts';
+import type { DeliveryProof, Receipt, ReceiptProblem } from './receipt.ts';
 import { confirmations, readInbox, SETTLED_CONFIRMATIONS } from './records.ts';
 import type { BidStanding, Evidence, Inbox, Located, RankedBid } from './records.ts';
 import type { Record } from './memo.ts';
@@ -68,9 +71,15 @@ export type Report = {
   };
   checks: Check[];
   documents: DocumentResult[];
+  /**
+   * The seal in the record, and the seal that the files at hand produce with the salt from the
+   * receipt. They are equal only when every file is unchanged. `null` while files are missing.
+   */
+  seals: { recorded: string; recomputed: string | null };
   evidence: {
     network: 'testnet';
     source: Evidence['source'];
+    scope: Evidence['scope'];
     observedAt: string;
     tipHeight: number;
     txid: string | null;
@@ -87,19 +96,24 @@ export type VerifyInput = {
   /** Name, size and SHA-256 of the files at hand, computed on this device. */
   files: readonly DocumentEntry[];
   evidence: Evidence;
-  /** Key that accepted the invitation, when the server reported one. */
-  invitedKey?: string;
+  /** Raw bytes of the transaction named by the delivery proof, from any source. */
+  transaction?: Uint8Array;
+  /** Whether the signing key accepted an invitation, when the server reported it. */
+  signer?: 'invited' | 'not-invited';
   now?: Date;
 };
 
-/** Block times can deviate from real time by a few minutes, so close results are pointed out. */
-export const CLOSE_CALL_SECONDS = 300;
+/** Block times can deviate from real time by minutes, so close results are pointed out. */
+export const CLOSE_CALL_SECONDS = 15 * 60;
 
 export const LIMITS_OF_PROOF = [
   'A seal shows that this exact content existed when its block was mined. It does not show that the content is true, who wrote it, or that the signer had authority to make the offer.',
-  'Miners set block times within the limits of the Zcash protocol. A block time can differ from real time by minutes.',
-  'This release uses Zcash testnet. Testnet coins have no value and the test network can be reset.',
+  'Neither party sets the clock. Miners write block times and consensus keeps them within a window, so a block time can differ from real time by minutes.',
+  'This release uses Zcash testnet. Testnet coins have no value, few miners run it and it can be reset, so treat this report as a demonstration.',
 ] as const;
+
+const SINGLE_RECORD_LIMIT =
+  'Only this record was opened. Whether the same party sealed other versions can be seen with the audit key of the round.';
 
 export const RECEIPT_PROBLEMS: { [K in ReceiptProblem]: string } = {
   unreadable: 'This file is not valid JSON.',
@@ -150,12 +164,12 @@ export function verify(input: VerifyInput): Report {
   const history = record.kind === 'bid' ? (inbox.bids.get(record.key) ?? []) : [];
 
   const integrity = integrityCheck(documents, files.length > 0);
-  const inclusion = inclusionCheck(own, evidence);
+  const inclusion = inclusionCheck(own, input, round.manifest.recordAddress);
   const deadlineResult =
     record.kind === 'round'
       ? roundDeadlineCheck(own, inbox, deadline)
       : bidDeadlineCheck(own as RankedBid | null, history, deadline);
-  const identity = identityCheck(record, input.invitedKey);
+  const identity = identityCheck(record, input.signer);
 
   const code = decide({
     integrity,
@@ -188,9 +202,11 @@ export function verify(input: VerifyInput): Report {
     },
     checks: [integrity, inclusion, deadlineResult, identity],
     documents,
+    seals: { recorded: record.commitment, recomputed: sealOf(receipt, documents) },
     evidence: {
       network: evidence.network,
       source: evidence.source,
+      scope: evidence.scope,
       observedAt: evidence.observedAt,
       tipHeight: evidence.tipHeight,
       txid: own?.txid ?? null,
@@ -199,8 +215,15 @@ export function verify(input: VerifyInput): Report {
       confirmations: confirmations(own?.height ?? null, evidence.tipHeight),
       memo: receipt.memo,
     },
-    limits: [...LIMITS_OF_PROOF],
+    limits: evidence.scope === 'record' ? [SINGLE_RECORD_LIMIT, ...LIMITS_OF_PROOF] : [...LIMITS_OF_PROOF],
   };
+}
+
+/** Seals the same manifest again, with the fingerprints of the files at hand. */
+function sealOf({ opening }: Receipt, documents: DocumentResult[]): string | null {
+  const entries = documents.map(({ sealed, provided }) => provided && { ...sealed, size: provided.size, sha256: provided.sha256 });
+  if (entries.some((entry) => entry === null)) return null;
+  return commit({ manifest: { ...opening.manifest, documents: entries as DocumentEntry[] }, salt: opening.salt });
 }
 
 function historyEntry(
@@ -298,12 +321,13 @@ function integrityCheck(documents: DocumentResult[], anyFiles: boolean): Check {
     status: 'pass',
     summary: one
       ? 'The file is byte for byte the one that was sealed.'
-      : `All ${documents.length} files are byte for byte the ones that were sealed.`,
+      : `${documents.length === 2 ? 'Both' : `All ${documents.length}`} files are byte for byte the ones that were sealed.`,
     facts,
   };
 }
 
-function inclusionCheck(own: Located<Record> | null, evidence: Evidence): Check {
+function inclusionCheck(own: Located<Record> | null, input: VerifyInput, recordAddress: string): Check {
+  const { evidence } = input;
   const base = { id: 'inclusion' as const, title: 'Blockchain inclusion' };
   const checkedUpTo: Fact = {
     label: 'Chain read up to block',
@@ -325,24 +349,100 @@ function inclusionCheck(own: Located<Record> | null, evidence: Evidence): Check 
     { label: 'Confirmations', value: count.toLocaleString('en-US'), from: 'zcash' },
     checkedUpTo,
   ];
+  const delivery = deliveryFact(input, own.txid, recordAddress);
+  if (delivery) facts.push(delivery);
+  if (delivery?.state === 'differ') {
+    return { ...base, status: 'fail', summary: 'The delivery proof does not open this record.', facts };
+  }
   if (own.height === null) {
-    return { ...base, status: 'pending', summary: 'The transaction is waiting for a block.', facts };
+    return { ...base, status: 'pending', summary: 'Sent, but not in a block yet.', facts };
   }
+  const block = own.height.toLocaleString('en-US');
   if (count < SETTLED_CONFIRMATIONS) {
-    return {
-      ...base,
-      status: 'pending',
-      summary: `In block ${own.height.toLocaleString('en-US')} with ${count} of ${SETTLED_CONFIRMATIONS} confirmations.`,
-      facts,
-    };
+    const summary = `In block ${block} with ${count} of ${SETTLED_CONFIRMATIONS} confirmations.`;
+    return { ...base, status: 'pending', summary, facts };
   }
+  return { ...base, status: 'pass', summary: `The seal is in block ${block} of Zcash testnet.`, facts };
+}
+
+/** Opens the disclosed output on this device: transaction ID, address and memo must all fit. */
+function deliveryFact(input: VerifyInput, txid: string, recordAddress: string): Fact | null {
+  const { receipt, transaction } = input;
+  if (!receipt.delivery || !transaction) return null;
+  const label = 'Delivery proof';
+  const differ = (value: string): Fact => ({ label, value, from: 'device', state: 'differ' });
+  if (receipt.delivery.txid !== txid) return differ('Names another transaction');
+  const opened = disclose(receipt.delivery, transaction, recordAddress);
+  if (!opened.ok) return differ(opened.problem);
+  if (opened.memo !== receipt.memo) return differ('The transaction carries another record');
+  return { label, value: 'Opened here: this record was paid to the round address', from: 'device', state: 'match' };
+}
+
+function disclose(
+  delivery: DeliveryProof,
+  transaction: Uint8Array,
+  recordAddress: string,
+): { ok: true; memo: string | null } | { ok: false; problem: string } {
+  let receiver: Uint8Array;
+  try {
+    receiver = orchardReceiver(recordAddress);
+  } catch {
+    return { ok: false, problem: 'The round address cannot be read' };
+  }
+  const result = verifyDisclosure(delivery, transaction, receiver);
+  return result.ok
+    ? { ok: true, memo: memoText(result.output.memo) }
+    : { ok: false, problem: DISCLOSURE_PROBLEMS[result.reason] };
+}
+
+/**
+ * Evidence about one record, without any viewing key: the delivery proof opens the output in a
+ * public transaction, and the place of that transaction on the chain is public as well.
+ */
+export function evidenceFromProof(
+  receipt: Receipt,
+  transaction: Uint8Array,
+  place: { height: number | null; blockTime: number | null; tipHeight: number },
+  now = new Date(),
+): Evidence {
+  const { delivery } = receipt;
+  const round = receipt.kind === 'round' ? receipt.opening.manifest : receipt.round.manifest;
+  const opened = delivery && disclose(delivery, transaction, round.recordAddress);
+  const memo = opened?.ok ? opened.memo : null;
   return {
-    ...base,
-    status: 'pass',
-    summary: `The seal is in block ${own.height.toLocaleString('en-US')} of Zcash testnet.`,
-    facts,
+    network: 'testnet',
+    source: 'live',
+    scope: 'record',
+    observedAt: now.toISOString(),
+    tipHeight: place.tipHeight,
+    memos:
+      delivery && memo
+        ? [
+            {
+              txid: delivery.txid,
+              outputIndex: delivery.actionIndex,
+              height: place.height,
+              transactionIndex: null,
+              blockTime: place.blockTime,
+              memo,
+            },
+          ]
+        : [],
   };
 }
+
+const DISCLOSURE_PROBLEMS: { [K in DisclosureFailure]: string } = {
+  'malformed-disclosure': 'The proof is damaged',
+  'unsupported-transaction': 'The transaction format is not supported',
+  'txid-mismatch': 'The transaction bytes do not match the transaction ID',
+  'no-such-action': 'The transaction has no such output',
+  'outgoing-ciphertext-not-opened': 'The proof does not open this output',
+  'wrong-recipient': 'The output pays another address',
+  'note-ciphertext-not-opened': 'The proof does not open this output',
+  'wrong-note-version': 'The output has an unexpected format',
+  'inconsistent-ephemeral-key': 'The output is inconsistent with the proof',
+  'commitment-mismatch': 'The output does not match its commitment',
+};
 
 function bidDeadlineCheck(own: RankedBid | null, history: RankedBid[], deadline: number): Check {
   const base = { id: 'deadline' as const, title: 'Deadline compliance' };
@@ -402,28 +502,33 @@ function roundDeadlineCheck(own: Located<Record> | null, inbox: Inbox, deadline:
   };
 }
 
-function identityCheck(record: Record, invitedKey: string | undefined): Check {
+/** A matching key never gets a plain pass, because nobody has verified who holds it. */
+function identityCheck(record: Record, signer: VerifyInput['signer']): Check {
   const base = { id: 'identity' as const, title: 'Identity' };
   const role = record.kind === 'round' ? 'buyer' : 'supplier';
   const facts: Fact[] = [
     { label: 'Signing key', value: fingerprint(record.key), from: 'zcash' },
     { label: 'Signature', value: 'Valid', from: 'device', state: 'match' },
   ];
-  if (invitedKey !== undefined && invitedKey !== record.key) {
-    facts.push({ label: 'Key that accepted the invitation', value: fingerprint(invitedKey), from: 'server', state: 'differ' });
-    return { ...base, status: 'fail', summary: 'Signed by a different key than the one that accepted the invitation.', facts };
+  const legal: Fact = { label: 'Legal identity', value: 'Not verified by Qalyp', from: 'server' };
+  if (signer === 'not-invited') {
+    facts.push({ label: 'Invitation', value: 'Never accepted with this key', from: 'server', state: 'differ' }, legal);
+    return { ...base, status: 'fail', summary: 'No invitation of this round was accepted with this key.', facts };
   }
-  if (invitedKey !== undefined) {
-    facts.push({ label: 'Key that accepted the invitation', value: fingerprint(invitedKey), from: 'server', state: 'match' });
+  if (signer === 'invited') {
+    facts.push({ label: 'Invitation', value: 'Accepted with this key', from: 'server', state: 'match' }, legal);
+    return {
+      ...base,
+      status: 'note',
+      summary: 'Signed by the key that accepted the invitation. Qalyp does not verify who holds it.',
+      facts,
+    };
   }
-  facts.push({ label: 'Legal identity', value: 'Not verified by Qalyp', from: 'server' });
+  facts.push(legal);
   return {
     ...base,
-    status: 'pass',
-    summary:
-      invitedKey === undefined
-        ? `Signed by the ${role} key in the receipt. Qalyp does not verify who holds it.`
-        : 'Signed by the key that accepted the invitation. Qalyp does not verify who holds it.',
+    status: 'note',
+    summary: `Signed by the ${role} key in the receipt. Qalyp does not verify who holds it.`,
     facts,
   };
 }
@@ -460,9 +565,11 @@ function alteredReceipt(input: VerifyInput, problem: ReceiptProblem): Report {
       unknown('identity', 'Identity'),
     ],
     documents: [],
+    seals: { recorded: '', recomputed: null },
     evidence: {
       network: evidence.network,
       source: evidence.source,
+      scope: evidence.scope,
       observedAt: evidence.observedAt,
       tipHeight: evidence.tipHeight,
       txid: null,
