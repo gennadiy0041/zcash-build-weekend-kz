@@ -1,0 +1,5 @@
+demo/round
+dist
+tests/vectors
+package-lock.json
+*.md

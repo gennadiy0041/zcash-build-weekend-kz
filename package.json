@@ -10,16 +10,18 @@
   },
   "scripts": {
     "dev": "concurrently -k -n api,web -c cyan,green \"npm:dev:api\" \"npm:dev:web\"",
-    "dev:api": "tsx watch --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/server/index.ts",
+    "dev:api": "tsx watch --disable-warning=ExperimentalWarning src/server/index.ts",
     "dev:web": "vite",
     "build": "vite build",
     "start": "npm run build && npm run serve",
-    "serve": "tsx --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/server/index.ts",
-    "setup": "tsx --env-file-if-exists=.env src/cli/setup.ts",
-    "wallet": "tsx --env-file-if-exists=.env src/cli/wallet.ts",
-    "verify": "tsx --env-file-if-exists=.env src/cli/verify.ts",
-    "earnings": "tsx --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/cli/earnings.ts",
+    "serve": "tsx --disable-warning=ExperimentalWarning src/server/index.ts",
+    "setup": "tsx src/cli/setup.ts",
+    "wallet": "tsx src/cli/wallet.ts",
+    "verify": "tsx src/cli/verify.ts",
+    "earnings": "tsx --disable-warning=ExperimentalWarning src/cli/earnings.ts",
     "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "test": "vitest run",
     "test:live": "vitest run --config vitest.live.config.ts"
   },
@@ -62,6 +64,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "concurrently": "10.1.0",
+    "prettier": "3.10.3",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
