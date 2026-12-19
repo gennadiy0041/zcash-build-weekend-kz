@@ -33,7 +33,8 @@ const SHIELDED_ONLY: TransactionPolicy = {
   changePool: 'ironwood',
   feeRule: 'zip317-standard',
   confirmations: CONFIRMATIONS,
-  expiry: { kind: 'offset', blocks: 80 },
+  // The default of librustzcash wallets (ZIP 203), so the relay does not stand out.
+  expiry: { kind: 'offset', blocks: 120 },
   lockExpiryBlocks: 20,
   shieldingThreshold: 10_000n,
   freshness: { mode: 'require-synced', maxLagBlocks: 2 },
@@ -50,6 +51,25 @@ export const SHIELDED_ADDRESS = {
 export async function connect(url: string, network: ZcashNetwork): Promise<LightClient> {
   const definition = await defineNetwork(network);
   return createLightClient({ network: definition, transport: lightwalletdTransport(url) });
+}
+
+/**
+ * A block every correct testnet server agrees on: the activation of network upgrade NU8. Some
+ * servers followed another branch around that upgrade, and records there would be worthless.
+ */
+const CHECKPOINT = {
+  height: 4_726_000,
+  hash: '0000192b58c1243a6fc53a41732593296ceee18de4923a0c354697acbad04b6d',
+};
+
+export async function assertExpectedChain(light: LightClient): Promise<void> {
+  for await (const block of light.streamCompactBlocks({
+    fromHeight: CHECKPOINT.height,
+    toHeight: CHECKPOINT.height,
+  })) {
+    if (block.point.hash === CHECKPOINT.hash) return;
+  }
+  throw new Error('This server follows a different testnet branch. Set LIGHTWALLETD_URL to another server.');
 }
 
 /** A wallet that can scan and decrypt, and has no route to create or broadcast a transaction. */

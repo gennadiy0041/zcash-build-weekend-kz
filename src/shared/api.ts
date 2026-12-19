@@ -1,0 +1,172 @@
+import type { AuditKey, BidReceipt, DeliveryProof, RoundReceipt } from '../protocol/receipt.ts';
+import type { Evidence } from '../protocol/records.ts';
+
+/** Shapes of the HTTP API, used by the server and the web application. */
+
+/**
+ * `open`     bids can still arrive in time.
+ * `closing`  the deadline has passed, but the next block may still carry an earlier time.
+ * `closed`   the median time of the last 11 blocks reached the deadline, so by consensus no
+ *            later block can contain an on-time record.
+ */
+export type Phase = 'open' | 'closing' | 'closed';
+
+export type SealProgress = 'queued' | 'sending' | 'waiting' | 'sent' | 'recorded' | 'failed';
+
+export type SealView = {
+  memo: string;
+  commitment: string;
+  progress: SealProgress;
+  problem: string | null;
+  /** For records that the party pays from its own wallet. */
+  payment: { uri: string; address: string; zatoshis: number } | null;
+  txid: string | null;
+  height: number | null;
+  blockTime: number | null;
+  confirmations: number;
+  delivery: DeliveryProof | null;
+};
+
+export type RoundSummary = {
+  id: string;
+  /** Encrypted with the workspace key. Only the buyer's browser can read it. */
+  vault: string;
+  commitment: string;
+  deadline: number;
+  phase: Phase;
+  seal: SealView;
+  invitations: number;
+  /** Invited suppliers with at least one record before the deadline. */
+  sealedSuppliers: number;
+  createdAt: number;
+};
+
+export type InvitationView = {
+  id: string;
+  vault: string;
+  supplierKey: string | null;
+  acceptedAt: number | null;
+  revokedAt: number | null;
+  seals: SealView[];
+  proposals: { commitment: string; size: number; receivedAt: number; released: boolean }[];
+};
+
+export type RoundDetail = Omit<RoundSummary, 'invitations'> & {
+  recordAddress: string;
+  invitationLimit: number;
+  invitations: InvitationView[];
+  /** Everything that arrived at the round's address. */
+  evidence: Evidence;
+  /** Closed, and every on-time record has enough confirmations. */
+  settled: boolean;
+  closedHeight: number | null;
+};
+
+export type InvitationDetail = {
+  id: string;
+  phase: Phase;
+  settled: boolean;
+  deadline: number;
+  commitment: string;
+  recordAddress: string;
+  buyerKey: string;
+  wrappedKey: string;
+  supplierKey: string | null;
+  roundSeal: SealView;
+  seals: SealView[];
+  proposals: { commitment: string; receivedAt: number }[];
+  /** The round record and this supplier's own records. Other suppliers stay hidden. */
+  evidence: Evidence;
+  /** Released to every invited supplier when the round closes. */
+  auditKey: AuditKey | null;
+};
+
+export type EvidenceResponse = {
+  evidence: Evidence;
+  signer: 'invited' | 'not-invited';
+  delivery: DeliveryProof | null;
+  phase: Phase;
+  settled: boolean;
+};
+
+/** Where a public transaction is on the chain. */
+export type TransactionPlace = { height: number | null; blockTime: number | null; tipHeight: number };
+
+/** The public sample round: real records on testnet, invented organisations. */
+export type DemoRound = {
+  round: { receipt: RoundReceipt; files: string[] };
+  suppliers: { name: string; bids: { receipt: BidReceipt; files: string[] }[] }[];
+  evidence: Evidence;
+};
+
+export type Product = 'round' | 'review';
+
+export type Price = {
+  product: Product;
+  listCents: number;
+  /** Testnet coins are scarce, so testnet charges a fraction of the list price. */
+  testnetPercent: number;
+  zatoshis: number;
+};
+
+export type PriceList = { usdPerZec: number; rateSource: string; prices: Price[] };
+
+export type OrderView = {
+  id: string;
+  product: Product;
+  listCents: number;
+  zatoshis: number;
+  usdPerZec: number;
+  address: string;
+  uri: string;
+  status: 'waiting' | 'partial' | 'paid' | 'used';
+  received: number;
+  txid: string | null;
+  createdAt: number;
+};
+
+/** Rounds a workspace can open without paying. `null` when the server does not charge. */
+export type Allowance = { freeRounds: number | null };
+
+export type ServerStatus = {
+  network: 'testnet';
+  chain: {
+    state: 'starting' | 'ready' | 'offline';
+    height: number | null;
+    blockTime: number | null;
+    medianTime: number | null;
+    readAt: string | null;
+  };
+  relay: { state: 'off' | 'starting' | 'ready' | 'refilling' | 'empty'; readyNotes: number };
+  billing: { enabled: boolean; freeRounds: number; freeInvitations: number; paidInvitations: number };
+  assistant: { available: boolean; model: string | null; maxCents: number | null };
+};
+
+export type ReviewFinding = {
+  severity: 'high' | 'medium' | 'low';
+  kind: 'ambiguity' | 'missing' | 'risk';
+  title: string;
+  detail: string;
+  quote: string | null;
+  suggestion: string;
+};
+
+export type Review = {
+  summary: string;
+  findings: ReviewFinding[];
+  checklist: { criterion: string; weight: number; evidence: string }[];
+  questions: string[];
+};
+
+export type ReviewResponse = {
+  orderId: string;
+  status: 'running' | 'done' | 'failed';
+  review: Review | null;
+  problem: string | null;
+  model: string | null;
+  /** What Overpay charged for this answer, in US cents. */
+  costCents: number | null;
+  listCents: number;
+};
+
+export type ApiProblem = { error: { code: string; message: string } };

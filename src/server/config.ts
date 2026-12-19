@@ -1,10 +1,11 @@
 import { resolve } from 'node:path';
 import { z } from 'zod';
 
-const flag = z
-  .enum(['on', 'off'])
-  .default('on')
-  .transform((value) => value === 'on');
+const flag = (preset: 'on' | 'off') =>
+  z
+    .enum(['on', 'off'])
+    .default(preset)
+    .transform((value) => value === 'on');
 
 const schema = z.object({
   /** Runtime data: database, viewing keys, relay wallet. Never inside version control. */
@@ -17,7 +18,11 @@ const schema = z.object({
   /** This release handles testnet funds only. */
   ZCASH_NETWORK: z.literal('testnet').default('testnet'),
   /** Charge for rounds after the free one and for AI reviews. */
-  BILLING: flag,
+  BILLING: flag('on'),
+  /** Sponsored records that the relay pays for within 24 hours, for everybody together. */
+  RELAY_DAILY_RECORDS: z.coerce.number().int().min(1).default(200),
+  /** Switch on behind a reverse proxy, so limits apply to its clients and not to the proxy. */
+  TRUST_PROXY: flag('off'),
   OVERPAY_TOKEN: z.string().trim().min(1).optional(),
   OVERPAY_URL: z.url().default('https://overpay.com'),
   OVERPAY_MODEL: z.string().min(1).default('~anthropic/claude-sonnet-latest'),
@@ -33,6 +38,8 @@ export type Config = {
   lightwalletdUrl: string;
   network: 'testnet';
   billing: boolean;
+  relayDailyRecords: number;
+  trustProxy: boolean;
   overpay: { token: string; url: string; model: string; maxCents: number } | null;
 };
 
@@ -52,6 +59,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     lightwalletdUrl: value.LIGHTWALLETD_URL,
     network: value.ZCASH_NETWORK,
     billing: value.BILLING,
+    relayDailyRecords: value.RELAY_DAILY_RECORDS,
+    trustProxy: value.TRUST_PROXY,
     overpay: value.OVERPAY_TOKEN
       ? {
           token: value.OVERPAY_TOKEN,
