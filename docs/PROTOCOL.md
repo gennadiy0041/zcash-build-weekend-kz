@@ -1,0 +1,158 @@
+# Protocol
+
+Version `qalyp-proof/1`, Zcash testnet. This page describes everything that another implementation needs to create and verify records. The code is in [`src/protocol`](../src/protocol) and [`src/disclosure`](../src/disclosure). Both run in the browser, on the command line and in the tests without changes.
+
+## 1. Overview
+
+| Object | Made by | Where it goes |
+| --- | --- | --- |
+| Manifest | Buyer or supplier | Stays private. Encrypted for the other party |
+| Salt, 32 random bytes | Buyer or supplier | Stays private. Part of the receipt |
+| Commitment ("seal") | Computed from manifest and salt | Encrypted memo on Zcash |
+| Record | Commitment, public key and signature | Encrypted memo on Zcash |
+| Receipt | Manifest, salt and record | File of the party that sealed |
+| Delivery proof | Round viewing key | Added to the receipt when the record is in a block |
+| Audit key | Viewing key of one round | Released to the suppliers when the round has closed |
+
+## 2. Manifests
+
+A manifest is the exact statement that a party seals. File names, sizes and fingerprints are part of it, and so are the deadline and the keys.
+
+```jsonc
+// round
+{
+  "protocol": "qalyp-proof/1",
+  "kind": "round",
+  "network": "testnet",
+  "title": "Security review of a payments library",
+  "buyer": { "name": "…", "signingKey": "<Ed25519>", "sealingKey": "<X25519>" },
+  "deadline": 1797700000,              // Unix seconds
+  "recordAddress": "utest1…",          // belongs to this round only
+  "documents": [{ "name": "requirements.pdf", "size": 48213, "sha256": "<hex>" }]
+}
+// bid
+{
+  "protocol": "qalyp-proof/1",
+  "kind": "bid",
+  "round": "<commitment of the round>",
+  "supplier": { "name": "…", "signingKey": "<Ed25519>" },
+  "documents": [{ "name": "proposal.pdf", "size": 51007, "sha256": "<hex>" }]
+}
+```
+
+Because a bid contains the commitment of the round, it is tied to one exact version of the requirements and to one deadline.
+
+## 3. Commitment
+
+```
+commitment = HMAC-SHA-256(key = salt, message = "qalyp-proof/1/commitment\n" || JCS(manifest))
+```
+
+`JCS` is the canonical JSON form of RFC 8785. The result is written in unpadded base64url, 43 characters.
+
+* **Binding.** A second manifest for the same commitment would need a SHA-256 collision.
+* **Hiding.** Without the 256-bit salt nobody can test guesses such as "the price is $15,000". A plain SHA-256 of a short or predictable document would not hide it.
+
+The interface draws the 256 bits as 16 by 16 dots. That is only a picture of the commitment, see [`dots.ts`](../src/protocol/dots.ts).
+
+## 4. Records
+
+A record is the text memo (ZIP 302) of a shielded payment to the address of the round:
+
+```
+QP1.R.<deadline>.<commitment>.<buyer key>.<signature>      the buyer seals the round
+QP1.B.<round>.<commitment>.<supplier key>.<signature>      a supplier seals a bid
+```
+
+The signature is Ed25519 (strict verification) over `"qalyp-proof/1/record\n" || everything before the last dot`. A bid record takes 224 of the 512 bytes of a memo. It contains no name, title, price or file name.
+
+Each record pays 10,000 zatoshis (0.0001 TAZ). Wallets hide or refuse smaller amounts, and an equal amount for everybody gives nothing away.
+
+## 5. One address and one viewing key per round
+
+The setup derives ZIP 32 accounts from a seed that the server does not need afterwards. Account 0 receives payments for orders. Every other account belongs to one round:
+
+* its **first address** is the record address of the round;
+* its **unified full viewing key** is the audit key of the round. It reads the records of this round, nothing else, and it cannot spend.
+
+Whoever has the audit key can derive the address from it and scan the chain. This is the basis of `npm run verify -- <receipt> --records`.
+
+## 6. Rules of a round
+
+[`records.ts`](../src/protocol/records.ts) reads every memo at the address in the order of the chain and applies these rules:
+
+1. A memo counts only if it has the exact format and a valid signature.
+2. The first round record with the expected commitment seals the round. Other valid round records at the same address show that the buyer sealed another version. The report marks this as a conflict.
+3. A bid record counts only if it names the commitment of this round.
+4. A memo that appears again is ignored. Repeating an old record cannot bring a replaced bid back.
+5. A bid is on time when the time in the header of its block is not later than the deadline.
+6. The latest on-time bid of a key is the one that counts. Earlier ones are shown as replaced, later ones as late.
+
+## 7. The clock
+
+Neither party and not Qalyp sets the time. Miners write it into each block, and consensus requires it to be later than the median time of the 11 blocks before (protocol specification, section 7.6). Two things follow:
+
+* **A round is closed** when the median time of the newest 11 blocks has reached the deadline. From then on no valid block can contain an on-time record. Until that moment the state is "closing", even if the deadline has passed. On testnet this took 3 min 17 s in our first live round.
+* **A block time is not an exact time.** A miner could move a late record back by some minutes. Results within 15 minutes of the deadline therefore carry a note.
+
+A result is called settled after 10 confirmations. Zcash has no absolute finality, so the number of confirmations is always shown.
+
+## 8. Receipt
+
+```jsonc
+{
+  "format": "qalyp-proof-receipt/1",
+  "kind": "bid",
+  "network": "testnet",
+  "opening": { "manifest": { … }, "salt": "…" },
+  "round": { "manifest": { … }, "salt": "…" },   // bids only
+  "memo": "QP1.B.…",
+  "delivery": { "txid": "…", "pool": "ironwood", "actionIndex": 0, "esk": "…" },
+  "auditKey": { "viewingKey": "uviewtest1…", "fromHeight": 4761900 }
+}
+```
+
+`delivery` is `null` until the record is in a block. `auditKey` is `null` until the round has closed. The receipt contains the salt, so anybody who holds it can confirm the contents. Keep it private until you want to show the bid.
+
+## 9. Delivery proof
+
+A supplier must be able to show that a record reached the buyer's address without publishing the viewing key of the round. The receipt therefore carries the ephemeral secret key `esk` of one single output. With it anybody can
+
+1. fetch the public transaction and check that its bytes give the transaction ID (ZIP 244, with the changes of ZIP 229 for version 6);
+2. derive the note encryption key from `esk` and the round address, and decrypt this one output;
+3. recompute the ephemeral key and the note commitment, and compare them with the transaction;
+4. read the amount and the memo.
+
+No other output, address or record becomes visible. The idea follows ZIP 311 and the draft that extends it to Orchard and Ironwood ([zcash/zips#1406](https://github.com/zcash/zips/pull/1406)). It is **not** a complete ZIP 311 payment disclosure, because it does not prove who sent the payment. The TypeScript implementation is new, tested against the official Zcash test vectors and against real testnet transactions, and has not been audited.
+
+## 10. Encryption between the parties
+
+| What | How | Who can open it |
+| --- | --- | --- |
+| Requirements with manifest and salt | AES-256-GCM with a random package key | Holders of the invitation link. The link carries the key material after `#`, which browsers never send |
+| Proposal with receipt | HPKE, RFC 9180 (X25519, HKDF-SHA-256, AES-256-GCM), to the key in the sealed round manifest | The buyer |
+| Titles, supplier names, links | AES-256-GCM with a key derived from the workspace secret | The buyer's browser |
+
+All keys are derived with HKDF-SHA-256 from one 32-byte secret per role, with a separate label for each purpose ([`keys.ts`](../src/protocol/keys.ts)). The signing key of a supplier is created in the supplier's browser and does not depend on the invitation. The buyer, who wrote the invitation, cannot sign in the supplier's name.
+
+## 11. Verification
+
+[`verify.ts`](../src/protocol/verify.ts) is a pure function of three inputs: the receipt, the fingerprints of the files at hand, and the memos that a viewing key or a delivery proof reads from Zcash. It answers four questions separately:
+
+| Check | Question | Inputs |
+| --- | --- | --- |
+| Document integrity | Are the files byte for byte the sealed ones? | Files, receipt |
+| Blockchain inclusion | Is the record in a block, and how deep? Does the delivery proof open it? | Zcash |
+| Deadline compliance | Is the time of that block before the sealed deadline? Is this the version that counts? | Zcash, receipt |
+| Identity | Did the key that accepted the invitation sign the record? | Signature, server |
+
+Identity never gets more than a pass with a note, because nobody has verified which person or company holds the key.
+
+Possible verdicts: verified, changed after sealing, sealed after the deadline, replaced by a later bid, conflicting versions, waiting for confirmations, no record on Zcash, signed by an unexpected key, files missing, receipt does not match.
+
+## 12. Related work
+
+* [Memo stones](https://appliedzcash.com/patterns/memo-stones/) (Applied Zcash) describe commitments in shielded memos. Qalyp Proof adds a round as a shared inbox, a closing rule, document manifests, signatures and a portable proof for one output.
+* [OpenTimestamps](https://opentimestamps.org/) anchors hashes in Bitcoin for free. It proves the time of one file. It does not show whether the same party stamped other versions, and it has no notion of a round or a deadline.
+* [Shutter](https://www.shutter.network/) keeps bids encrypted until a time with threshold keys. We use a simpler release by our server or by the supplier, and say so.
+* Several projects run sealed price auctions on Zcash, for example DarkZec. They sell an asset for the best price. Qalyp Proof seals documents on both sides, and no money moves between the parties.

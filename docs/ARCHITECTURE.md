@@ -1,0 +1,110 @@
+# Architecture
+
+One Node.js process serves a web application and an HTTP API, reads Zcash testnet with viewing keys, and keeps its state in one SQLite file. There is no other service to install. Everything confidential happens in the browsers of the buyer and the suppliers.
+
+```mermaid
+flowchart LR
+  subgraph B[Buyer's browser]
+    B1[Documents, title, names<br/>workspace secret]
+  end
+  subgraph S[Supplier's browser]
+    S1[Proposal, signing key<br/>private receipt]
+  end
+  subgraph Q[Qalyp server]
+    Q1[HTTP API] --- Q2[(SQLite<br/>ciphertext, public keys, memos)]
+    Q3[Monitor<br/>viewing keys only] --- Q2
+    Q4[Relay<br/>small hot wallet] --- Q2
+  end
+  Z[(Zcash testnet<br/>shielded records)]
+  O[Overpay<br/>AI inference]
+  V[Verifier<br/>browser or command line]
+  B1 -- "encrypted package, signed record" --> Q1
+  S1 -- "encrypted proposal, signed record" --> Q1
+  Q4 -- "shielded payment with memo" --> Z
+  S1 -. "or from an own wallet, ZIP 321" .-> Z
+  Z -- "blocks" --> Q3
+  Z -- "blocks" --> V
+  Q1 -. "approved text only" .-> O
+```
+
+## Parts
+
+| Folder | What it does | Depends on |
+| --- | --- | --- |
+| [`src/protocol`](../src/protocol) | Manifests, commitments, signed memos, receipts, rules of a round, the verification itself. Pure functions without network access | Nothing in this repository except `disclosure` |
+| [`src/disclosure`](../src/disclosure) | Opens one output of a raw Orchard or Ironwood transaction with a delivery proof | Nothing |
+| [`src/client`](../src/client) | What a buyer, a supplier and a verifier do: encrypt, sign, call the API, check the answer. Also creates PDF reports | `protocol`, `shared` |
+| [`src/shared`](../src/shared) | Types of the HTTP API | `protocol` |
+| [`src/server`](../src/server) | API, database, reading the chain, sending records, payments, AI review | `protocol`, `disclosure`, `shared` |
+| [`src/web`](../src/web) | User interface in React | `client`, `protocol`, `shared` |
+| [`src/cli`](../src/cli) | Setup, test wallet, independent verifier | `server/chain`, `client`, `protocol` |
+| [`demo`](../demo) | The public sample round with its documents, and the scripts that made them | `client`, `server/chain` |
+
+The same `protocol` and `client` code runs in the browser, on the command line and in the tests. A result on the website and a result of `npm run verify` therefore cannot differ in their logic.
+
+## A round, step by step
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as Buyer's browser
+  participant Q as Qalyp server
+  participant Z as Zcash testnet
+  participant S as Supplier's browser
+  B->>Q: reserve a round account
+  Q-->>B: record address of this round
+  Note over B: manifest, salt, commitment, signature
+  B->>Q: encrypted package, signed record
+  Q->>Z: shielded payment with the record as memo
+  B->>S: private link with the key after the # sign
+  S->>Q: download the package
+  Note over S: decrypt, recompute the seal,<br/>compare it with the record
+  S->>Q: proposal encrypted to the buyer, signed record
+  Q->>Z: shielded payment with the record as memo
+  Z-->>Q: blocks, read with the viewing key of the round
+  Note over Q,Z: median time of 11 blocks >= deadline:<br/>the round is closed
+  Q-->>B: encrypted proposals that count
+  Q-->>S: audit key
+  Note over B: decrypt, verify, report
+```
+
+## Decisions and their reasons
+
+**zcash.js instead of a node or a command line wallet.** [`@zcashlabs/zcash.js`](https://www.npmjs.com/package/@zcashlabs/zcash.js) brings the Rust wallet as WebAssembly. `npm install` is the complete setup on Windows, macOS and Linux. We use its watch-only wallet for reading and a spending wallet only for the relay. At the time of writing the library does not accept the protocol revision `v0.7.0` that public lightwalletd servers report, so [`lightwalletd-compat.ts`](../src/server/chain/lightwalletd-compat.ts) translates this single field.
+
+**No trust in our own database.** Every fact about a record comes from the chain. The table with received payments is a cache that is deleted at each start and filled again from Zcash. A test restarts the server with an empty cache and expects the same verdicts.
+
+**One ZIP 32 account per round.** It gives every round an address of its own and a viewing key that shows this round only. Suppliers cannot hide additional versions, because every record of the round arrives in the same inbox. The price is a limit: an installation prepares 128 accounts.
+
+**Viewing keys on the server, spending keys outside.** `npm run setup` derives all accounts from a seed in `offline/registry-seed.json`. The server never reads this file, so it can be moved away. A thief on the server could spend the small relay wallet and nothing else.
+
+**The chain closes the round, not our clock.** The server keeps proposals locked until the median time of the last 11 blocks reaches the deadline ([`clock.ts`](../src/server/chain/clock.ts)). After that, consensus rules out any further on-time block.
+
+**Polling instead of events.** The monitor reads new blocks every 8 seconds and the pages ask every 6 seconds. With blocks every 25 seconds on testnet this is fast enough, and it survives restarts and lost connections without extra code.
+
+**SQLite from the Node.js standard library.** `node:sqlite` needs no native build step. One file also makes backups simple.
+
+## Data and secrets
+
+| Where | What | If it is lost or stolen |
+| --- | --- | --- |
+| Buyer's browser | Workspace secret | Lost: the buyer cannot open proposals any more. Save the key file. Stolen: the rounds of this workspace can be read |
+| Supplier's browser | Signing key, receipts | Lost: the receipt file still proves the bid. Stolen: somebody could seal a newer version until the deadline |
+| `registry.json` | Viewing keys of all rounds | Stolen: seals, deadlines and times can be read, no names and no documents |
+| `offline/registry-seed.json` | Spending key of the round and billing accounts | Not needed by the server. Keep it offline |
+| `wallets/relay.json` | Hot wallet for sponsored records | Stolen: its small balance is gone |
+| `qalyp.db` | Ciphertext, public keys, memos, orders | Lost: receipts still verify from the chain. Stolen: ciphertext only |
+
+All of this lives in `QALYP_DATA_DIR`, outside version control.
+
+## Tests
+
+| Folder | What it covers |
+| --- | --- |
+| `tests/protocol` | Commitment, memo format, signatures, rules of a round, every verdict, encryption, ZIP 321 |
+| `tests/disclosure` | Delivery proofs against official Zcash test vectors and real testnet transactions |
+| `tests/server` | Complete rounds over HTTP, restarts, late and replaced bids, access rights, payments, the relay, abuse limits. A canary test searches all traffic, the database and the chain for readable words of the deal |
+| `tests/client` | PDF reports |
+| `tests/live` | The same against the real testnet. Run by hand, because it needs the network |
+
+Server tests use a chain with a controllable clock ([`test-server.ts`](../tests/support/test-server.ts)). It exists only in the test folder. The product has no simulated mode.
