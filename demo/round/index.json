@@ -1,0 +1,66 @@
+{
+  "format": "qalyp-proof-demo/1",
+  "lastBlock": 4762464,
+  "round": {
+    "receipt": "round-receipt.json",
+    "files": [
+      "documents/original/requirements.pdf"
+    ]
+  },
+  "suppliers": [
+    {
+      "name": "Pewter Latch Security",
+      "bids": [
+        {
+          "receipt": "quote-receipt.json",
+          "files": [
+            "documents/original/proposal.pdf"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Ninth Meadow Cooperative",
+      "bids": [
+        {
+          "receipt": "ninth-meadow-first-receipt.json",
+          "files": [
+            "documents/others/ninth-meadow-cooperative/first/proposal.pdf"
+          ]
+        },
+        {
+          "receipt": "ninth-meadow-final-receipt.json",
+          "files": [
+            "documents/others/ninth-meadow-cooperative/final/proposal.pdf"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Stilling Well Labs",
+      "bids": [
+        {
+          "receipt": "stilling-well-receipt.json",
+          "files": [
+            "documents/others/stilling-well-labs/proposal.pdf"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Brass Plummet Engineering",
+      "bids": [
+        {
+          "receipt": "brass-plummet-receipt.json",
+          "files": [
+            "documents/others/brass-plummet-engineering/proposal.pdf"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Linseed Row Audits",
+      "bids": []
+    }
+  ]
+}

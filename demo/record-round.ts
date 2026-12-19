@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -25,7 +26,7 @@ import { Keystore } from '../src/server/keystore.ts';
  *   npx tsx --env-file-if-exists=.env demo/record-round.ts
  *
  * It takes about 65 minutes, because the late bid has to wait until the round is over. After an
- * interruption, `--finish` continues with the records that were already sent.
+ * interruption, `--finish` sends the late bid if it is still missing and saves the receipts.
  */
 const TITLE = 'Security review and maintenance of the libfarthing payments library';
 const BUYER = 'Openwissel Foundation';
@@ -81,8 +82,14 @@ const sample = (path: string): Promise<LocalFile> =>
 
 /** Repeats a question until there is an answer. A short interruption of the network is not a no. */
 async function until<T>(ask: () => Promise<T | null | false>, everySeconds = 5): Promise<T> {
+  let reported = '';
   for (;;) {
-    const answer = await ask().catch(() => null);
+    const answer = await ask().catch((error: unknown) => {
+      const problem = String(error);
+      if (problem !== reported) say(`trying again after: ${problem}`);
+      reported = problem;
+      return null;
+    });
     if (answer) return answer;
     await sleep(everySeconds * 1000);
   }
@@ -91,11 +98,12 @@ async function until<T>(ask: () => Promise<T | null | false>, everySeconds = 5):
 async function payFromOwnWallet(payment: { address: string; zatoshis: number }, memo?: string): Promise<string> {
   const wallet = await SpendingWallet.open(await connect(config.lightwalletdUrl, config.network), await keystore.readWallet('customer'));
   const output = { to: payment.address, amount: BigInt(payment.zatoshis), ...(memo ? { memo } : {}) };
+  const idempotencyKey = createHash('sha256').update(`${payment.address}/${memo ?? ''}`).digest('hex');
   try {
     return await until(async () => {
       await wallet.sync();
       const { spendable } = await wallet.balance();
-      return spendable > output.amount + 10_000n && wallet.send([output], payment.address + (memo ?? ''));
+      return spendable > output.amount + 10_000n && wallet.send([output], idempotencyKey);
     }, 20);
   } finally {
     await wallet.close();
@@ -144,14 +152,19 @@ async function record(): Promise<State> {
     await supplier.sealBid(receipt, proposal, { method: plan.method, automatic: plan.method === 'relay' });
     say(`${own.name} sealed a bid (${plan.method})`);
   }
-
-  for (const { own, supplier, plan } of schedule.filter((step) => step.plan.method === 'wallet')) {
-    await sleep(Math.max(0, (deadline + LATE_BY_MINUTES * 60) * 1000 - Date.now()));
-    const { memo } = own.bids.find((bid) => bid.plan === plan)!.receipt;
-    const payment = (await supplier.detail()).seals.find((seal) => seal.memo === memo)!.payment!;
-    say(`${own.name} sends the late record, transaction ${await payFromOwnWallet(payment, memo)}`);
-  }
   return state;
+}
+
+/** Pays for the records that a supplier sends from an own wallet, some time after the deadline. */
+async function sendLateRecords(state: State): Promise<void> {
+  for (const { name, invitation, own, bids } of state.suppliers) {
+    for (const { receipt } of bids.filter(({ plan }) => plan.method === 'wallet')) {
+      await sleep(Math.max(0, (receipt.round.manifest.deadline + LATE_BY_MINUTES * 60) * 1000 - Date.now()));
+      const { seals } = await new Supplier(api, invitation, own).detail();
+      const payment = seals.find((seal) => seal.memo === receipt.memo)?.payment;
+      if (payment) say(`${name} sends the late record, transaction ${await payFromOwnWallet(payment, receipt.memo)}`);
+    }
+  }
 }
 
 /** Waits until every record is settled and the round is closed, then writes the public files. */
@@ -164,14 +177,19 @@ async function finish(state: State): Promise<void> {
   for (const { invitation, own, bids } of state.suppliers) {
     const supplier = new Supplier(api, invitation, own);
     for (const { plan, receipt } of bids) {
-      const { seal, auditKey } = await until(async () => {
-        const detail = await supplier.detail();
-        const seal = detail.seals.find((candidate) => candidate.memo === receipt.memo);
-        const settled = seal && seal.confirmations >= SETTLED_CONFIRMATIONS && seal.delivery && detail.auditKey;
-        return settled ? { seal, auditKey: detail.auditKey } : null;
+      const { seal, roundSeal, auditKey } = await until(async () => {
+        const { seals, roundSeal, auditKey } = await supplier.detail();
+        const seal = seals.find((candidate) => candidate.memo === receipt.memo);
+        const settled = seal && seal.confirmations >= SETTLED_CONFIRMATIONS && seal.delivery && auditKey;
+        return settled ? { seal, roundSeal, auditKey } : null;
       }, 15);
       lastRecord = Math.max(lastRecord, seal.height!);
-      save(plan.receipt, { ...receipt, delivery: seal.delivery, auditKey });
+      save(plan.receipt, {
+        ...receipt,
+        roundSeal: { memo: roundSeal.memo, delivery: roundSeal.delivery },
+        delivery: seal.delivery,
+        auditKey,
+      });
       say(`${plan.receipt} saved, block ${seal.height}`);
     }
   }
@@ -199,5 +217,7 @@ async function finish(state: State): Promise<void> {
 }
 
 const unfinished = process.argv.includes('--finish');
-await finish(unfinished ? (JSON.parse(readFileSync(statePath, 'utf8')) as State) : await record());
+const state = unfinished ? (JSON.parse(readFileSync(statePath, 'utf8')) as State) : await record();
+await sendLateRecords(state);
+await finish(state);
 process.exit(0);
