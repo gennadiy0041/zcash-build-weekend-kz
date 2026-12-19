@@ -1,12 +1,12 @@
 {
   "format": "qalyp-proof-payment/1",
   "network": "testnet",
-  "address": "utest18l2y6d6j3tjx7dduvx4j759wspjdw946p40ju085rk53ka3s2s3s7r7hhu73uhz4v5yvcktn3a4t3f2nejyl6pkndzk6e0xhlgqa7kwr",
-  "zatoshis": 29800,
+  "address": "utest1687nqy3sgqqsgv04nvcvl4vngpmsltauwru9vxlp9hmzncpgru8lve9pzkn38lvmkepaxcwwhds94xq4pxlxxgx0n8e2e870uqgwm2k8",
+  "zatoshis": 29600,
   "delivery": {
-    "txid": "ad7c8baff5779fad8c40420d09d6541e2fb92999145493de977ce06563f1e105",
+    "txid": "ffa4597facec650e01e419f99274009ba7bae559db9e2fef00ac0dec964b9894",
     "pool": "ironwood",
     "actionIndex": 0,
-    "esk": "50fccf8bdea4597d6c00f79252a4f739a66ff2ec9dae0973cd2d0080b899fb25"
+    "esk": "c9165fdad445eb38063845d85bc95180bcc6adeb5a5c0005189cf49fdfbb4825"
   }
 }

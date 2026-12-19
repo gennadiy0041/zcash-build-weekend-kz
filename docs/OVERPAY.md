@@ -36,7 +36,7 @@ sequenceDiagram
 
 ## Does it earn more than it costs?
 
-At the list price yes: $2 against 3 to 7 cents for the model. On testnet we could only test the mechanism, because testnet coins have no value while Overpay credits are real. Nobody outside the team has bought a review yet. On 19 December 2026 our own second wallet paid 0.000298 TAZ for a review ([transaction](https://testnet.zecblock.com/tx/ad7c8baff5779fad8c40420d09d6541e2fb92999145493de977ce06563f1e105)), the server noticed the payment and bought the answer at Overpay. An explorer does not show the amount or the receiver of that payment. Its delivery proof opens both for everybody: `npm run payment -- demo/review/payment.json`. `npm run earnings` compares the income, at the testnet price of a tenth, with the real charges:
+At the list price yes: $2 against 3 to 7 cents for the model. On testnet we could only test the mechanism, because testnet coins have no value while Overpay credits are real. Nobody outside the team has bought a review yet. On 19 December 2026 our own second wallet bought two reviews, for 0.000298 TAZ ([transaction](https://testnet.zecblock.com/tx/ad7c8baff5779fad8c40420d09d6541e2fb92999145493de977ce06563f1e105)) and for 0.000296 TAZ ([transaction](https://testnet.zecblock.com/tx/ffa4597facec650e01e419f99274009ba7bae559db9e2fef00ac0dec964b9894)). Each time the server noticed the payment and bought the answer at Overpay. The demo video shows the second purchase, and its answer is the recorded example on the page `/review`. An explorer does not show the amount or the receiver of a payment. The delivery proof of the second one opens both for everybody: `npm run payment -- demo/review/payment.json`. `npm run earnings` compares the income, at the testnet price of a tenth, with the real charges. After the first purchase it said:
 
 ```
 Product         Paid orders    Received, TAZ  Value when paid          AI cost    Left after AI
@@ -51,15 +51,18 @@ These $0.0861 contain a lesson. The first attempt was cut off at our limit of 4,
 | 1 | 4,000, cut off | 5.55 cents | Unusable, not charged to the customer |
 | 2 | 1,915 | 3.06 cents | Delivered to the customer |
 | 3, our own test of better instructions | 5,079 | 6.86 cents | Usable |
+| 4, with the second model, Claude Haiku | about 4,000 | 0.22 cents | Delivered to the customer |
+
+The fourth call has a story too. That night the provider of Claude Sonnet refused every longer request ("upstream unavailable"). Nothing was charged, the payment of the customer stayed valid, and the page offered another attempt. Since then the server asks a second model by itself when the first one is not available (`OVERPAY_FALLBACK_MODEL`).
 
 | | List price | On testnet |
 | --- | --- | --- |
 | Price of a review | $2.00 | $0.20 (a tenth, because test coins are scarce) |
-| Measured cost of a usable review | $0.03 to $0.07 | the same, Overpay credits are real |
-| Left after the AI cost | 97% to 98% | 66% to 85% |
+| Measured cost of a usable review | $0.03 to $0.07 with Sonnet, $0.002 with Haiku | the same, Overpay credits are real |
+| Left after the AI cost, Sonnet | 97% to 98% | 66% to 85% |
 | Hard limit for one attempt | $0.25 | $0.25 |
 
-Three calls are a small sample. [BUSINESS.md](BUSINESS.md) has the complete calculation for a round and the sources.
+Four calls are a small sample. [BUSINESS.md](BUSINESS.md) has the complete calculation for a round and the sources.
 
 ## What protects the budget
 

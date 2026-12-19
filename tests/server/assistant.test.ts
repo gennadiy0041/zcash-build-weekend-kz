@@ -18,8 +18,8 @@ beforeEach(async () => {
 });
 afterEach(() => overpay.stop());
 
-const assistant = () =>
-  new OverpayAssistant({ token: 'test-key', url: overpay.url, model: 'test/model', maxCents: 25 });
+const assistant = (fallbackModel = '') =>
+  new OverpayAssistant({ token: 'test-key', url: overpay.url, model: 'test/model', fallbackModel, maxCents: 25 });
 
 /** Answers the order with a finished inference result. */
 function deliver(content: Record<string, unknown>, order: Record<string, unknown> = {}): void {
@@ -90,6 +90,20 @@ describe('Overpay inference', () => {
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(Problem);
     expect((failure as Problem).message).toContain(message);
+  });
+
+  it('takes the cost from the answer while the order does not show it yet', async () => {
+    deliver(call(sampleReview), { captured_cents: null });
+    expect((await assistant().review(TEXT)).costCents).toBe(1.3125);
+  });
+
+  it('asks the second model when the provider of the first one refuses the order', async () => {
+    const refused = { fulfillment_status: 'rejected', captured_cents: 0, delivered_content: null };
+    deliver({}, refused);
+    const failure = assistant('test/second').review(TEXT);
+    await expect(failure).rejects.toMatchObject({ code: 'assistant-failed' });
+    const orders = overpay.requests.filter(({ method, path }) => method === 'POST' && path === '/api/v1/orders');
+    expect(orders.map((order) => JSON.parse(order.json().buyer_note).model)).toEqual(['test/model', 'test/second']);
   });
 
   it('reports what an unusable answer cost', async () => {
@@ -205,7 +219,7 @@ describe('paid reviews', () => {
     server.store.forgetReviews(Date.now() + 1);
     new Reviews({
       store: server.store,
-      assistant: new OverpayAssistant({ token: 't', url: overpay.url, model: 'm', maxCents: 1 }),
+      assistant: new OverpayAssistant({ token: 't', url: overpay.url, model: 'm', fallbackModel: '', maxCents: 1 }),
       log: silentLogger,
     });
     await expect(server.api.review(token, id)).rejects.toMatchObject({ status: 404 });

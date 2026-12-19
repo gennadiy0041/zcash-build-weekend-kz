@@ -1,93 +1,103 @@
 {
   "format": "qalyp-proof-sample-review/1",
-  "recordedAt": "2026-12-19T13:15:10.358Z",
+  "recordedAt": "2026-12-19T19:51:41.612Z",
   "text": "demo/documents/original/requirements.pdf",
-  "orderId": "S5a75eiv5Q1PPLzk",
+  "orderId": "y__H_WWamiW_tV9s",
   "status": "done",
-  "model": "anthropic/claude-sonnet-5.5",
+  "model": "anthropic/claude-haiku-5.5",
   "listCents": 200,
-  "costCents": 8.61,
+  "costCents": 0.223,
   "problem": null,
   "review": {
-    "summary": "The document is mostly clear on scope, deliverables and payment, but it is not ready to seal. The submission deadline is missing from the text, and the Final report date and acceptance timing conflict with the 40/60 payment and support terms. Several terms (retest, supported platforms, support period start, change handling) would be priced differently by different suppliers.",
+    "summary": "The document is not ready to seal. The most important gaps are the unnamed commit under review, a submission-time rule tied to a Zcash block, and an open-ended support period priced as a fixed fee. Several acceptance terms, including severity levels and supported platforms, are undefined, so suppliers will price the work differently.",
     "findings": [
       {
         "severity": "high",
         "kind": "missing",
-        "title": "Submission deadline is not stated in the document",
-        "detail": "Section 10 says the deadline is sealed together with the document, but no date or time appears in the text. Suppliers cannot plan, and disputes about timing are likely. The award date of 8 January 2027 also cannot be checked against it.",
-        "quote": "The deadline is sealed together with this document.",
-        "suggestion": "Proposals must be sealed by [date, time, time zone]. Questions are accepted until [date]. The foundation will publish answers to all invited suppliers by [date]."
+        "title": "Commit under review is not named in this document",
+        "detail": "Suppliers cannot tell which code they must review unless they see the contract. Bids made before the commit is known may cover different code.",
+        "quote": "at the commit that is named in the contract",
+        "suggestion": "The review covers release candidate 3.0.0-rc.2 at commit [hash], which is fixed in this document. Any change to the reviewed commit requires a written change order under section 4."
       },
       {
         "severity": "high",
         "kind": "ambiguity",
-        "title": "Fixed price with open-ended number of corrections",
-        "detail": "Corrections are required for all critical and high findings, but the number is unknown. One supplier may add a large contingency, another a small one. There is no rule for an unusually large number of findings or for work beyond scope.",
-        "quote": "Patches with regression tests for all findings that are rated critical or high.",
-        "suggestion": "The fixed price covers corrections for all critical and high findings. If the review finds more than [N] such findings, the parties agree a change in writing before extra work starts. Medium and low findings are reported but not corrected unless agreed."
+        "title": "Submission timeliness depends on a blockchain block time",
+        "detail": "The rule ties timeliness to a Zcash block, not to a clock time or time zone. Suppliers may read the cut-off differently, and block timing can vary.",
+        "quote": "The time of the Zcash block that contains your record decides whether you were on time.",
+        "suggestion": "A proposal is on time if its record is included in the Zcash block that is sealed as the deadline for this round. Records included in later blocks are late. The foundation will state the block identifier and time zone in the invitation."
+      },
+      {
+        "severity": "high",
+        "kind": "risk",
+        "title": "Support period scope is open-ended but included in fixed price",
+        "detail": "Dependency updates and defect fixes have no limit on number, size or effort. Suppliers must either add a contingency or accept unbounded work at a fixed price.",
+        "quote": "updates dependencies that publish a security fix. The fixed price includes this work.",
+        "suggestion": "During the support period the supplier will (a) respond to security reports within two working days, (b) correct defects in its own patches, and (c) update up to [number] dependencies. Work beyond these limits is handled under the change procedure in section 4 at the rates stated in the proposal."
       },
       {
         "severity": "high",
         "kind": "ambiguity",
-        "title": "Acceptance depends on undefined platforms and severity rating",
-        "detail": "Acceptance needs the test suite to pass on every supported platform, but the platforms are not listed. Severity scale and who decides the rating are not defined. Suppliers could take different views of the effort and of when payment is due.",
+        "title": "Acceptance depends on undefined severity and platform terms",
+        "detail": "Acceptance requires all critical and high findings fixed, and tests passing on every supported platform. No severity scale is given and no platform list exists, so suppliers cannot know the size of the correction work.",
         "quote": "the test suite passes on every supported platform",
-        "suggestion": "Supported platforms are: [list]. Severity is rated with [named scale, e.g. CVSS v3.1 plus reviewer judgement]. If the parties disagree on a rating, the foundation decides after hearing the supplier's reasons."
+        "suggestion": "Severity follows [named scale, e.g. CVSS v3.1 with the foundation's threat-model note]. Supported platforms are: [list of platforms and versions]. The foundation decides the final severity rating after consulting the supplier."
       },
       {
         "severity": "medium",
-        "kind": "ambiguity",
-        "title": "Timing of acceptance, retest and support start conflicts",
-        "detail": "The final report is due 19 March 2027, yet the foundation has five working days to respond and acceptance triggers 60% payment and the 30-day support period. The support start date is therefore not fixed. Corrections and retest and the final report share the same week, with no time for foundation comments on the draft report.",
-        "quote": "12 March 2027\nCorrections and retest\n19 March 2027\nFinal report",
-        "suggestion": "The support period starts on the date of written acceptance and lasts 30 calendar days. The foundation comments on the draft report within five working days of receiving it. If acceptance is not given within five working days, it is treated as a request for changes with reasons."
+        "kind": "risk",
+        "title": "Schedule leaves little room for retest and acceptance",
+        "detail": "Corrections and retest end on 12 March, and the final report is due on 19 March. The foundation has five working days to respond to each delivery, so acceptance and the 60% payment may fall after the final report date.",
+        "quote": "12 March 2027 Corrections and retest",
+        "suggestion": "Add a fixed acceptance date or state that the final report is due within [n] working days after the retest, with the foundation's response dates shown in the schedule. State how payment milestones relate to the schedule."
       },
       {
         "severity": "medium",
         "kind": "missing",
-        "title": "Code baseline, changes during work and rework limits not defined",
-        "detail": "The scope is fixed to a commit named only in the contract. Suppliers pricing now do not see it. There is no rule for new commits during the review, repeated retests or rejected deliveries.",
-        "quote": "at the commit that is named in the contract",
-        "suggestion": "The commit hash is [hash] and is fixed for the review. Later changes to the code are out of scope unless agreed in writing. A rejected delivery may be resubmitted [N] times within the fixed price."
-      },
-      {
-        "severity": "medium",
-        "kind": "ambiguity",
-        "title": "Support period scope and response terms are loose",
-        "detail": "\"Maintains the reviewed code\" is broad. Two working days to answer reports does not say whether this is an acknowledgement or a fix, and the working-day calendar is not defined. Volume of reports is unlimited within the fixed price.",
-        "quote": "The supplier maintains the reviewed code for 30 days after acceptance.",
-        "suggestion": "During support the supplier acknowledges each security report within two working days (Dutch/foundation calendar: [specify]) and proposes a fix plan within [N] days. Support covers defects in the supplier's own patches and security updates to dependencies only, up to [N] reports."
+        "title": "No change control for scope or code changes",
+        "detail": "Version 3.0 replaces the transaction builder and key handling. If findings require redesign or the code changes after rc.2, suppliers have no basis for price or time changes.",
+        "quote": "The review covers release candidate 3.0.0-rc.2",
+        "suggestion": "Any change to the reviewed code, scope or deliverables requires a written change order signed by both parties. The change order states the effect on price and dates before work starts."
       }
     ],
     "checklist": [
       {
-        "criterion": "Approach: coverage of all five scope areas, methods and evidence of results",
-        "weight": 35,
-        "evidence": "Plan addresses key handling, transaction signing, untrusted input parsing, amount and rounding logic, and build and dependencies, with named methods and sample outputs."
-      },
-      {
-        "criterion": "Team: roles and experience with similar code",
+        "criterion": "Scope is precisely defined",
         "weight": 25,
-        "evidence": "Named roles with relevant payment or cryptography review experience and examples of comparable published reports."
+        "evidence": "Release candidate and scope areas are listed, but the commit is deferred to the contract and the change process is missing."
       },
       {
-        "criterion": "Price: total for complete scope and support",
+        "criterion": "Acceptance criteria are measurable",
         "weight": 25,
-        "evidence": "One fixed price in USD excluding taxes, with stated assumptions about the number of findings and platforms."
+        "evidence": "Acceptance depends on undefined severity levels, undefined supported platforms and an unspecified retest result."
       },
       {
-        "criterion": "Support: response, continuity and handover",
+        "criterion": "Schedule and payment are consistent",
+        "weight": 20,
+        "evidence": "Retest, final report and five-working-day response periods overlap closely, and invoice timing is not tied to milestones."
+      },
+      {
+        "criterion": "Support period is bounded",
         "weight": 15,
-        "evidence": "Clear process for the 30-day period, cover for absence and a handover plan at the end."
+        "evidence": "Thirty days are stated, but dependency updates and defect correction have no volume or effort limits."
+      },
+      {
+        "criterion": "Submission rules are unambiguous",
+        "weight": 10,
+        "evidence": "The block-time rule for timeliness is unclear, although the deadline itself is sealed separately."
+      },
+      {
+        "criterion": "IP, confidentiality and disclosure are covered",
+        "weight": 5,
+        "evidence": "Patch licence and confidentiality until publication are stated, but there is no rule for upstream or third-party vulnerability disclosure."
       }
     ],
     "questions": [
-      "What is the submission deadline, including time and time zone?",
-      "Which platforms count as supported for the acceptance test?",
-      "Which severity scale is used, and who decides if the parties disagree?",
-      "Is there a limit on the number of critical and high findings covered by the fixed price?",
-      "Does the support period start at written acceptance, and what does answering a report within two working days require?"
+      "Which exact commit of the library is in scope, and will it be fixed in this document before sealing?",
+      "What severity scale will the foundation use to rate findings, and who makes the final rating?",
+      "Which platforms and versions count as supported for the test-suite acceptance condition?",
+      "How many dependency updates are included in the support period, and what happens if a fix requires a major version change?",
+      "How will the foundation handle a finding that needs a redesign of the transaction builder or key handling, and who pays for it?"
     ]
   }
 }

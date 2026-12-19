@@ -75,8 +75,7 @@ export function ReviewPage() {
               the sample requirements
             </a>
             , bought on {localTime(Date.parse(EXAMPLE.recordedAt) / 1000)}. The payment was made with testnet coins,
-            which have no value. The {dollars(EXAMPLE.costCents)} for the model were real, with a first attempt that
-            failed.
+            which have no value. The {dollars(EXAMPLE.costCents)} for the model were real.
           </p>
         </div>
         <div className="review">

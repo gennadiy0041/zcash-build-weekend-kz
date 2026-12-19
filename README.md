@@ -161,7 +161,8 @@ Every setting is optional. Copy [`.env.example`](.env.example) to `.env` to chan
 | `RELAY_DAILY_RECORDS` | Records that the relay pays for within 24 hours | `200` |
 | `CLIENT_ADDRESS_HEADER` | Behind a reverse proxy: its header with the address of the visitor, for example `X-Real-IP` | empty |
 | `OVERPAY_TOKEN` | Enables the AI review. Create a key with a small limit at [overpay.com](https://overpay.com/account/api_keys) | empty |
-| `OVERPAY_MODEL`, `OVERPAY_MAX_CENTS` | Model, and the hard limit for one review | Claude Sonnet, `25` |
+| `OVERPAY_MODEL`, `OVERPAY_FALLBACK_MODEL` | Model for the review, and a second one for the time when the first is not available | Claude Sonnet, Claude Haiku |
+| `OVERPAY_MAX_CENTS` | Hard limit for one review | `25` |
 | `OVERPAY_DAILY_REVIEWS` | AI reviews within 24 hours, for all customers together | `20` |
 
 ### All commands
@@ -246,7 +247,7 @@ More in [docs/SECURITY.md](docs/SECURITY.md).
 
 ## 8. Demo
 
-* **Video:** added before submission
+* **Video:** [2 min 29 s, with narration and captions](https://github.com/gennadiy0041/zcash-build-weekend-kz/releases/download/demo-video/qalyp-proof-demo.mp4). Also posted in the [Telegram topic of the event](https://t.me/zcashkz/595). It shows the running product and real testnet records. Waiting times are cut, the output of the command line is set in a larger font, and the voice is synthetic
 * **Application:** <https://qalyp-proof.up.railway.app>, on Zcash testnet. If it is offline, run it locally as described above
 
 ## Existing work, reused code and AI assistance

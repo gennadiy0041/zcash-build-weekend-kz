@@ -121,26 +121,43 @@ const UNREADABLE = {
   message: 'The AI answer could not be used. You can try again at no cost.',
 };
 
-/** Calls a model through Overpay. Each call holds a fixed ceiling and is charged what it used. */
+const unfinished = () =>
+  new Problem(502, 'assistant-failed', 'The AI service did not finish. You can try again at no cost.');
+
+/**
+ * Calls a model through Overpay. Each call holds a fixed ceiling and is charged what it used. If the
+ * provider of the model is not available, nothing is charged, and a second model gets the same task.
+ */
 export class OverpayAssistant implements Assistant {
   readonly available = true;
   readonly model: string;
   readonly maxCents: number;
+  readonly #models: readonly string[];
   readonly #client: Client;
 
   constructor(config: Omit<NonNullable<Config['overpay']>, 'dailyReviews'>) {
     this.model = config.model;
+    this.#models = [config.model, config.fallbackModel].filter((model) => model !== '');
     this.maxCents = config.maxCents;
     this.#client = new Client({ baseUrl: config.url, token: config.token });
   }
 
   async review(text: string): Promise<{ review: Review; costCents: number; model: string }> {
+    for (const model of this.#models) {
+      const answer = await this.#ask(model, text);
+      if (answer) return answer;
+    }
+    throw unfinished();
+  }
+
+  /** `null` when the provider refused the order, which costs nothing. */
+  async #ask(model: string, text: string): Promise<{ review: Review; costCents: number; model: string } | null> {
     let placed = false;
     try {
       const paid = await this.#client.placeAndPay({
         listingId: INFERENCE_LISTING,
         buyerNote: {
-          model: this.model,
+          model,
           messages: [
             { role: 'system', content: INSTRUCTIONS },
             { role: 'user', content: `<requirements_document>\n${text}\n</requirements_document>` },
@@ -154,17 +171,15 @@ export class OverpayAssistant implements Assistant {
       });
       placed = true;
       const { state, order } = await this.#client.wait(paid.orderId, { timeoutMs: TIMEOUT_MS }).wait();
-      const unfinished = new Problem(
-        502,
-        'assistant-failed',
-        'The AI service did not finish. You can try again at no cost.',
-      );
-      if (state !== 'done') throw unfinished;
-      const costCents = Number(order.captured_cents ?? 0);
-      if (order.fulfillment_status !== 'delivered') throw new WastedCall(costCents, unfinished);
+      if (state !== 'done') throw unfinished();
+      const delivered = readContent(order.delivered_content ?? null);
+      // The order can show the charge a moment later than the answer does.
+      const costCents = Number(order.captured_cents ?? delivered?.charged_cents ?? 0);
+      if (order.fulfillment_status === 'rejected' && costCents === 0) return null;
+      if (order.fulfillment_status !== 'delivered') throw new WastedCall(costCents, unfinished());
+      if (!delivered) throw new WastedCall(costCents);
       try {
-        const delivered = deliveredSchema.parse(JSON.parse(order.delivered_content ?? ''));
-        return { review: readReview(delivered), costCents, model: delivered.model ?? this.model };
+        return { review: readReview(delivered), costCents, model: delivered.model ?? model };
       } catch {
         throw new WastedCall(costCents);
       }
@@ -186,6 +201,14 @@ const deliveredSchema = z.object({
     .nullish()
     .catch(null),
 });
+
+function readContent(content: string | null): z.infer<typeof deliveredSchema> | null {
+  try {
+    return deliveredSchema.parse(JSON.parse(content ?? ''));
+  } catch {
+    return null;
+  }
+}
 
 /** Takes the function call, or a JSON object in the text when a model ignored the function. */
 function readReview(delivered: z.infer<typeof deliveredSchema>): Review {
