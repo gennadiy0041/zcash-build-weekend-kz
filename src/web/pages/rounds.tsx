@@ -45,7 +45,7 @@ export function RoundsPage() {
       )}
       {(!buyer || (data && rounds.length === 0)) && <Empty />}
       {rounds.length > 0 && <RoundTable rounds={rounds} />}
-      <WorkspaceKey hasRounds={rounds.length > 0} />
+      <WorkspaceKey />
     </div>
   );
 }
@@ -57,8 +57,8 @@ function Empty() {
       <div>
         <h2>No rounds yet</h2>
         <p>
-          Add your requirements, set a deadline and invite up to three suppliers. The first round is free. It takes about two
-          minutes, and your documents leave this browser encrypted.
+          Add your requirements, set a deadline and invite up to three suppliers. The first round is free. It takes
+          about two minutes, and your documents leave this browser encrypted.
         </p>
         <div className="actions">
           <Link className="button" to="/rounds/new">
@@ -102,10 +102,8 @@ function RoundTable({ rounds }: { rounds: ListedRound[] }) {
                 </small>
               </td>
               <td>
-                {round.sealedSuppliers} of {round.invitations}
-                <small>
-                  <Source from="zcash" />
-                </small>
+                {round.read ? `${round.sealedSuppliers} of ${round.invitations}` : 'Not read yet'}
+                <small>{round.read ? <Source from="zcash" /> : 'The server is reading Zcash'}</small>
               </td>
               <td>
                 <PhaseTag phase={round.phase} sealed={round.seal.progress === 'recorded'} />
@@ -119,10 +117,10 @@ function RoundTable({ rounds }: { rounds: ListedRound[] }) {
 }
 
 /** Backup and restore. Losing the key means losing the ability to open proposals. */
-function WorkspaceKey({ hasRounds }: { hasRounds: boolean }) {
+function WorkspaceKey() {
   const { buyer, switchBuyer } = useSession();
   const [message, setMessage] = useState<'switched' | 'invalid' | null>(null);
-  /** Another workspace that waits for a yes, because the current one has rounds. */
+  /** Another workspace that waits for a yes, because the key of the current one would be lost. */
   const [pending, setPending] = useState<string | null>(null);
   const save = () => saveFile('qalyp-workspace-key.json', workspace.keyFile());
   const switchTo = (secret: string) => {
@@ -134,7 +132,7 @@ function WorkspaceKey({ hasRounds }: { hasRounds: boolean }) {
     const secret = file ? workspace.readKeyFile(textOf(file)) : null;
     setPending(null);
     if (!secret) setMessage('invalid');
-    else if (hasRounds && secret !== workspace.secret()) setPending(secret);
+    else if (buyer && secret !== workspace.secret()) setPending(secret);
     else switchTo(secret);
   };
   return (
@@ -142,8 +140,8 @@ function WorkspaceKey({ hasRounds }: { hasRounds: boolean }) {
       <summary>Key file for this workspace</summary>
       <div>
         <p>
-          The key that opens your rounds and the proposals sent to you exists only in this browser. Save the key file if you
-          want to use another browser, or if this one may be cleared. Anyone with the file can read your rounds.
+          The key that opens your rounds and the proposals sent to you exists only in this browser. Save the key file if
+          you want to use another browser, or if this one may be cleared. Anyone with the file can read your rounds.
         </p>
         <div className="workspace-key__actions">
           <button type="button" className="button button--quiet" disabled={!buyer} onClick={save}>
@@ -158,8 +156,11 @@ function WorkspaceKey({ hasRounds }: { hasRounds: boolean }) {
           />
         </div>
         {pending && (
-          <Notice tone="wait" title="This browser already has a workspace with rounds">
-            <p>Switching removes its key from this browser. Without a saved key file nobody can open those rounds again.</p>
+          <Notice tone="wait" title="This browser already has a workspace">
+            <p>
+              Switching removes its key from this browser. Without a saved key file nobody can open its rounds,
+              proposals and paid orders again.
+            </p>
             <div className="actions">
               <button type="button" className="button" onClick={save}>
                 Save the current key file

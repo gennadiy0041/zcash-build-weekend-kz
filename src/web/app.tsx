@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { createBrowserRouter, Link, NavLink, Outlet, RouterProvider, ScrollRestoration, useLocation } from 'react-router';
+import {
+  createBrowserRouter,
+  Link,
+  NavLink,
+  Outlet,
+  RouterProvider,
+  ScrollRestoration,
+  useLocation,
+} from 'react-router';
 import { Logo } from './components/basics.tsx';
 import { integer } from './lib/format.ts';
+import { theme } from './lib/storage.ts';
 import { useStatus } from './session.tsx';
 import { HomePage } from './pages/home.tsx';
 
@@ -21,7 +30,10 @@ const router = createBrowserRouter([
       { path: '/rounds', lazy: async () => ({ Component: (await import('./pages/rounds.tsx')).RoundsPage }) },
       { path: '/rounds/new', lazy: async () => ({ Component: (await import('./pages/new-round.tsx')).NewRoundPage }) },
       { path: '/rounds/:id', lazy: async () => ({ Component: (await import('./pages/round.tsx')).RoundPage }) },
-      { path: '/invitation', lazy: async () => ({ Component: (await import('./pages/invitation.tsx')).InvitationPage }) },
+      {
+        path: '/invitation',
+        lazy: async () => ({ Component: (await import('./pages/invitation.tsx')).InvitationPage }),
+      },
       { path: '*', lazy: async () => ({ Component: (await import('./pages/not-found.tsx')).NotFoundPage }) },
     ],
   },
@@ -99,7 +111,14 @@ function Header() {
         <Logo />
         Qalyp Proof
       </Link>
-      <button type="button" className="top__menu" aria-expanded={open} aria-controls="navigation" onClick={() => setOpen(!open)}>
+      <NetworkTrouble />
+      <button
+        type="button"
+        className="top__menu"
+        aria-expanded={open}
+        aria-controls="navigation"
+        onClick={() => setOpen(!open)}
+      >
         {open ? 'Close' : 'Menu'}
       </button>
       <nav id="navigation" className={open ? 'is-open' : ''} aria-label="Main">
@@ -118,6 +137,13 @@ function Header() {
   );
 }
 
+/** On a phone the state of the network is inside the closed menu, so trouble needs a place outside. */
+function NetworkTrouble() {
+  const { data, isError } = useStatus();
+  if (!isError && data?.chain.state !== 'offline') return null;
+  return <span className="top__trouble">{isError ? 'No connection' : 'Zcash not reachable'}</span>;
+}
+
 function NetworkStatus() {
   const { data, isError } = useStatus();
   const { state, height } = data?.chain ?? { state: 'starting', height: null };
@@ -130,18 +156,16 @@ function NetworkStatus() {
   );
 }
 
-type Theme = 'light' | 'dark';
-
 function ThemeSwitch() {
-  const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light'));
+  const [chosen, setChosen] = useState(theme.read);
   const toggle = () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
+    const next = chosen === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset['theme'] = next;
-    localStorage.setItem('qalyp.theme', next);
-    setTheme(next);
+    theme.write(next);
+    setChosen(next);
   };
   return (
-    <button type="button" className="switch" role="switch" aria-checked={theme === 'dark'} onClick={toggle}>
+    <button type="button" className="switch" role="switch" aria-checked={chosen === 'dark'} onClick={toggle}>
       Dark
       <i aria-hidden="true" />
     </button>
@@ -174,8 +198,8 @@ function Footer() {
         </a>
       </nav>
       <p className="foot__note">
-        This release runs on Zcash testnet. Testnet coins have no value, and the test network can be reset. Do not use it
-        for a binding tender.
+        This release runs on Zcash testnet. Testnet coins have no value, and the test network can be reset. Do not use
+        it for a binding tender.
       </p>
     </footer>
   );

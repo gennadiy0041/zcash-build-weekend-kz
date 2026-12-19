@@ -5,12 +5,14 @@ import { mergeFiles } from '../../client/files.ts';
 import type { LocalFile } from '../../client/files.ts';
 import { verifyOnline } from '../../client/verifier.ts';
 import { fromUtf8 } from '../../protocol/bytes.ts';
+import { fingerprint } from '../../protocol/keys.ts';
 import { parseReceipt } from '../../protocol/receipt.ts';
 import type { Receipt } from '../../protocol/receipt.ts';
 import { RECEIPT_PROBLEMS } from '../../protocol/verify.ts';
-import { CopyField, Notice, Spinner } from '../components/basics.tsx';
+import { Announcement, CopyField, Notice, Spinner } from '../components/basics.tsx';
 import { FileDrop, FileList } from '../components/forms.tsx';
 import { ReportView } from '../components/report.tsx';
+import { useTakeOverFocus } from '../lib/focus.ts';
 import { localTime, zoneOf } from '../lib/format.ts';
 import { messageOf, useTitle } from '../lib/hooks.ts';
 import { useSession } from '../session.tsx';
@@ -34,16 +36,12 @@ export function VerifyPage() {
     setFiles((current) => mergeFiles(current, rest));
   };
 
-  const takeReceipt = ([file]: LocalFile[]) => {
-    if (!file) return;
-    const parsed = parseReceipt(decode(file));
-    if ('problem' in parsed) {
-      setReceipt(null);
-      setProblem(`${file.entry.name}: ${RECEIPT_PROBLEMS[parsed.problem]}`);
-    } else {
-      setProblem(null);
-      setReceipt(parsed);
-    }
+  const takeReceipt = (dropped: LocalFile[]) => {
+    take(dropped);
+    // A single file in this box was meant as the receipt, so an unsuitable one needs a word.
+    const [file] = dropped;
+    const parsed = file && dropped.length === 1 ? parseReceipt(decode(file)) : null;
+    if (parsed && 'problem' in parsed) setProblem(`${file!.entry.name}: ${RECEIPT_PROBLEMS[parsed.problem]}`);
   };
 
   return (
@@ -51,7 +49,8 @@ export function VerifyPage() {
       <header className="page__head">
         <h1>Verify a file</h1>
         <p>
-          Free, without an account. You need the private receipt and the files it belongs to. The files stay on this device.
+          Free, without an account. You need the private receipt and the files it belongs to. The files stay on this
+          device.
         </p>
       </header>
       <div className="verify">
@@ -63,9 +62,7 @@ export function VerifyPage() {
             ) : (
               <FileDrop
                 title="Drop the receipt here."
-                hint="A file that ends in receipt.json"
-                multiple={false}
-                accept="application/json,.json"
+                hint="A file that ends in receipt.json. Its documents can come along"
                 onFiles={takeReceipt}
               />
             )}
@@ -78,7 +75,11 @@ export function VerifyPage() {
                 This receipt covers {receipt.opening.manifest.documents.map((entry) => entry.name).join(', ')}.
               </p>
             )}
-            <FileDrop title="Drop the files here." hint="They are read on this device and never uploaded" onFiles={take} />
+            <FileDrop
+              title="Drop the files here."
+              hint="They are read on this device and never uploaded"
+              onFiles={take}
+            />
             {files.length > 0 && (
               <FileList files={files} onRemove={(file) => setFiles(files.filter((other) => other !== file))} />
             )}
@@ -87,9 +88,7 @@ export function VerifyPage() {
             No receipt at hand? <Link to="/demo">The demonstration</Link> has one, with original and modified files.
           </p>
         </div>
-        <div className="verify__result">
-          {receipt ? <Result receipt={receipt} files={files} /> : <Placeholder />}
-        </div>
+        <div className="verify__result">{receipt ? <Result receipt={receipt} files={files} /> : <Placeholder />}</div>
       </div>
     </div>
   );
@@ -104,16 +103,19 @@ const decode = (file: LocalFile): string => {
 };
 
 /** Reads a dropped file as a receipt. `null` means that it is an ordinary document. */
-function asReceipt(file: LocalFile) {
-  if (!file.entry.name.toLowerCase().endsWith('.json')) return null;
-  const parsed = parseReceipt(decode(file));
-  return 'problem' in parsed && parsed.problem === 'not-a-receipt' ? null : parsed;
+function asReceipt({ entry, bytes }: LocalFile) {
+  const name = entry.name.toLowerCase();
+  if (!name.endsWith('.json')) return null;
+  const parsed = parseReceipt(decode({ entry, bytes }));
+  // Any kind of file can be sealed, also one with the ending .json that is no valid JSON.
+  return 'problem' in parsed && !name.includes('receipt') ? null : parsed;
 }
 
 function ReceiptCard({ receipt, onRemove }: { receipt: Receipt; onRemove: () => void }) {
   const round = receipt.kind === 'round' ? receipt.opening.manifest : receipt.round.manifest;
+  const card = useTakeOverFocus<HTMLDivElement>();
   return (
-    <div className="receipt-card">
+    <div ref={card} className="receipt-card" role="group" aria-label="Receipt" tabIndex={-1}>
       <dl>
         <div>
           <dt>Round</dt>
@@ -121,12 +123,18 @@ function ReceiptCard({ receipt, onRemove }: { receipt: Receipt; onRemove: () => 
         </div>
         <div>
           <dt>Buyer</dt>
-          <dd>{round.buyer.name}</dd>
+          <dd>
+            {round.buyer.name}
+            <small>Key {fingerprint(round.buyer.signingKey)}</small>
+          </dd>
         </div>
         {receipt.kind === 'bid' && (
           <div>
             <dt>Supplier</dt>
-            <dd>{receipt.opening.manifest.supplier.name}</dd>
+            <dd>
+              {receipt.opening.manifest.supplier.name}
+              <small>Key {fingerprint(receipt.opening.manifest.supplier.signingKey)}</small>
+            </dd>
           </div>
         )}
         <div>
@@ -145,29 +153,57 @@ function ReceiptCard({ receipt, onRemove }: { receipt: Receipt; onRemove: () => 
 
 function Result({ receipt, files }: { receipt: Receipt; files: LocalFile[] }) {
   const { api } = useSession();
-  const { data, error, isPending } = useQuery({
-    queryKey: ['verify', receipt.memo, files.map((file) => `${file.entry.name}/${file.entry.sha256}`)],
-    queryFn: () => verifyOnline(api, receipt, files.map((file) => file.entry)),
+  const { data, error } = useQuery({
+    // The whole receipt, because two receipts of one record can differ in what they claim and prove.
+    queryKey: ['verify', receipt, files.map((file) => `${file.entry.name}/${file.entry.sha256}`)],
+    queryFn: () =>
+      verifyOnline(
+        api,
+        receipt,
+        files.map((file) => file.entry),
+      ),
     refetchInterval: (query) => (query.state.data?.verdict.code === 'confirming' ? 10_000 : false),
   });
-  if (data) return <ReportView report={data} />;
-  if (isPending) {
+  if (!data && !error) {
     return (
       <p className="loading">
         <Spinner label="" /> Reading the record from Zcash
       </p>
     );
   }
+  if (data) {
+    return (
+      <>
+        <Announcement report={data} />
+        <ReportView report={data} />
+        {data.evidence.scope === 'record' && receipt.auditKey && (
+          <Notice tone="wait" title="This receipt can show more">
+            <p>
+              This server does not follow the round or has not read it yet, so it opened single records only. The
+              receipt also contains the audit key of the round. The command line verifier reads every version with it,
+              without our server:
+            </p>
+            <CopyField value="npm run verify -- receipt.json proposal.pdf" label="command" />
+          </Notice>
+        )}
+      </>
+    );
+  }
   const unknown = 'code' in error && error.code === 'unknown-round';
   return (
-    <Notice tone={unknown ? 'wait' : 'fail'} title={unknown ? 'This server does not follow that round' : messageOf(error)}>
+    <Notice
+      tone={unknown ? 'wait' : 'fail'}
+      title={unknown ? 'This server does not follow that round' : messageOf(error)}
+    >
       {unknown && (
         <>
           <p>
-            The receipt has no delivery proof, so this server cannot find the record. Ask for the final receipt, or check it
-            with the open-source command line verifier:
+            The receipt has no delivery proof, so this server cannot find the record.{' '}
+            {receipt.auditKey
+              ? 'It has the audit key of the round, so the open-source command line verifier can check it:'
+              : 'Ask for the final receipt. It is complete when the record is in a block.'}
           </p>
-          <CopyField value="npm run verify -- receipt.json proposal.pdf" label="command" />
+          {receipt.auditKey && <CopyField value="npm run verify -- receipt.json proposal.pdf" label="command" />}
         </>
       )}
     </Notice>

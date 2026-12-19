@@ -83,11 +83,25 @@
   margin-right: 16px;
 }
 
-.top__menu {
+.top__menu,
+.top__trouble {
   display: none;
 }
 
 @media (max-width: 1119px) {
+  .top__trouble {
+    display: block;
+    margin-left: auto;
+    color: var(--fail);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .top__trouble + .top__menu {
+    margin-left: 12px;
+  }
+
   .top__menu {
     display: block;
     min-height: 40px;

@@ -11,7 +11,21 @@ export type Scale = {
   ticks: { time: number; label: string }[];
 };
 
-const STEPS = [60, 300, 900, 1_800, 3_600, 3 * 3_600, 6 * 3_600, 12 * 3_600, 86_400, 2 * 86_400, 7 * 86_400, 14 * 86_400, 30 * 86_400];
+const STEPS = [
+  60,
+  300,
+  900,
+  1_800,
+  3_600,
+  3 * 3_600,
+  6 * 3_600,
+  12 * 3_600,
+  86_400,
+  2 * 86_400,
+  7 * 86_400,
+  14 * 86_400,
+  30 * 86_400,
+];
 
 /** Fits all records and the deadline into one line that every row shares. */
 export function useScale(times: (number | null)[], deadline: number): Scale {

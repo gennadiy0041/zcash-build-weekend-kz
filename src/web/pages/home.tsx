@@ -26,8 +26,8 @@ export function HomePage() {
       <section className="closing">
         <h2>See it fail first</h2>
         <p>
-          The demonstration uses a real round that was recorded on Zcash testnet. Open the modified quote and watch the same
-          record reject it.
+          The demonstration uses a real round that was recorded on Zcash testnet. Open the modified quote and watch the
+          same record reject it.
         </p>
         <div className="actions">
           <Link className="button" to="/demo">
@@ -147,8 +147,8 @@ function Hero() {
           />
         </div>
         <p className="fine">
-          Or type your own. This example seals only these characters with SHA-256. A real round seals the whole file with a
-          random salt, so nobody can guess a price from a seal.
+          Or type your own. This example seals only these characters with SHA-256. A real round seals the whole file
+          with a random salt, so nobody can guess a price from a seal.
         </p>
       </div>
       <div className="hero__plate">
@@ -240,7 +240,9 @@ function CharacterBoxes({
         <i
           key={index}
           aria-hidden="true"
-          className={[character !== original[index] && 'is-changed', cursor === index && 'is-current'].filter(Boolean).join(' ')}
+          className={[character !== original[index] && 'is-changed', cursor === index && 'is-current']
+            .filter(Boolean)
+            .join(' ')}
         >
           {character}
         </i>
@@ -323,8 +325,8 @@ function Steps() {
       <div className="section-head">
         <h2>Four steps, one record that nobody owns</h2>
         <p>
-          Both sides are held to the same rule. The record and the clock belong to neither the buyer, nor the supplier, nor
-          Qalyp.
+          Both sides are held to the same rule. The record and the clock belong to neither the buyer, nor the supplier,
+          nor Qalyp.
         </p>
       </div>
       <ol>
@@ -344,7 +346,11 @@ function Steps() {
 // Comparison -------------------------------------------------------------------------------------
 
 const COLUMNS = ['Email or shared drive', 'Tender portal', 'Public blockchain', 'Qalyp Proof'] as const;
-const ROWS: { question: string; answers: [string, string, string, string]; good: [boolean, boolean, boolean, boolean] }[] = [
+const ROWS: {
+  question: string;
+  answers: [string, string, string, string];
+  good: [boolean, boolean, boolean, boolean];
+}[] = [
   {
     question: 'Who controls the clock?',
     answers: ['The mail server', 'The operator', 'Miners or validators', 'Miners, within protocol limits'],
@@ -383,8 +389,8 @@ function Comparison() {
       <div className="section-head">
         <h2>Why a shielded chain, and not a database</h2>
         <p>
-          A database proves what its owner says. A public chain tells competitors who bids and when. A shielded memo gives
-          an independent record that only the round can read.
+          A database proves what its owner says. A public chain tells competitors who bids and when. A shielded memo
+          gives an independent record that outsiders cannot read.
         </p>
       </div>
       <div className="compare__scroll" tabIndex={0} role="region" aria-label="Comparison of ways to receive bids">
@@ -417,8 +423,8 @@ function Comparison() {
         </table>
       </div>
       <p className="fine">
-        A supplier with two invitations could still send two bids, so the buyer decides who is invited. Details and limits are
-        on the <Link to="/security">security page</Link>.
+        A supplier with two invitations could still send two bids, so the buyer decides who is invited. Details and
+        limits are on the <Link to="/security">security page</Link>.
       </p>
     </section>
   );
@@ -436,8 +442,8 @@ function Pricing() {
       <div className="section-head">
         <h2>Pay per round, never per check</h2>
         <p>
-          Suppliers never pay and verification is always free, for both sides and for ever. A round has a flat price, so you
-          never tell us what the contract is worth.
+          Suppliers never pay us and verification is always free, for both sides and for ever. A round has a flat price,
+          so you never tell us what the contract is worth.
         </p>
       </div>
       <div className="plans">
@@ -463,7 +469,11 @@ function Pricing() {
             <li>Up to 10 suppliers</li>
             <li>Everything in the first round</li>
             <li>Paid in shielded ZEC</li>
-            {round && <li>On testnet {round.testnetPercent}% of the price: {coins(round.zatoshis)}</li>}
+            {round && (
+              <li>
+                On testnet {round.testnetPercent}% of the price: {coins(round.zatoshis)}
+              </li>
+            )}
           </ul>
           <Link className="button" to="/rounds/new">
             Open a round
@@ -498,7 +508,8 @@ function Pricing() {
       </div>
       {data && (
         <p className="fine">
-          Prices are in US dollars. One ZEC is {dollars(Math.round(data.usdPerZec * 100))} right now ({data.rateSource}).
+          Prices are in US dollars. One ZEC is {dollars(Math.round(data.usdPerZec * 100))} right now ({data.rateSource}
+          ).
         </p>
       )}
     </section>
@@ -511,12 +522,12 @@ const QUESTIONS = [
   {
     question: 'What does a verified result prove?',
     answer:
-      'That this exact file was sealed for this exact round, that the seal was in a Zcash block by the block time shown, and that the key that accepted the invitation signed it. It does not prove that the content is true, who wrote it, or that the signer had authority.',
+      'That this exact file was sealed for this exact round, that its record was in a Zcash block by the block time shown, and that the supplier sealed no newer version in time. It does not prove that the content is true or that the names are real. Compare the keys with both sides for that.',
   },
   {
     question: 'Do suppliers need a Zcash wallet?',
     answer:
-      'No. Qalyp pays the network fee for records in this release. A supplier who wants to be independent of us can pay from an own wallet with a payment link or a QR code.',
+      'No, as long as the paying wallet of this server has coins: it sends the records and pays the network fee. A supplier who wants to be independent of us can always pay from an own wallet, with a payment link or a QR code.',
   },
   {
     question: 'Who can read the documents?',
@@ -526,7 +537,7 @@ const QUESTIONS = [
   {
     question: 'What if Qalyp disappears?',
     answer:
-      'The records stay on Zcash. A receipt with a delivery proof shows a single record to anyone, and the audit key opens all records of a round. The open-source command line verifier needs no Qalyp server.',
+      'The records stay on Zcash. A receipt with delivery proofs shows its own records to anyone, and the audit key opens all records of a round. The open-source command line verifier needs no Qalyp server.',
   },
   {
     question: 'Is this a qualified timestamp?',

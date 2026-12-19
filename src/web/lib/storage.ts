@@ -35,6 +35,16 @@ function read(key: string): unknown {
   }
 }
 
+/** Runs `change` when another tab changes the stored value. Returns the function that stops it. */
+function follow(key: string, change: () => void): () => void {
+  const listener = (event: StorageEvent) => {
+    // Without a key everything was cleared.
+    if (event.key === key || event.key === null) change();
+  };
+  window.addEventListener('storage', listener);
+  return () => window.removeEventListener('storage', listener);
+}
+
 /** Throws when the browser refuses to store data, for example in a full or blocked storage. */
 function write(key: string, value: unknown): void {
   localStorage.setItem(key, JSON.stringify(value));
@@ -68,10 +78,35 @@ export const workspace = {
   replace(secret: string): void {
     write(WORKSPACE, secret);
   },
+  follow: (change: () => void) => follow(WORKSPACE, change),
+};
+
+/** The chosen colours. A browser that blocks site data still shows the pages. */
+export const theme = {
+  read(): 'light' | 'dark' {
+    try {
+      const stored = localStorage.getItem('qalyp.theme');
+      if (stored === 'light' || stored === 'dark') return stored;
+    } catch {
+      // Nothing is stored in such a browser.
+    }
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  },
+  write(chosen: 'light' | 'dark'): void {
+    try {
+      localStorage.setItem('qalyp.theme', chosen);
+    } catch {
+      // The choice then lasts until the next visit.
+    }
+  },
 };
 
 export const buyerName = {
-  read: (): string => z.string().catch('').parse(read(BUYER_NAME) ?? ''),
+  read: (): string =>
+    z
+      .string()
+      .catch('')
+      .parse(read(BUYER_NAME) ?? ''),
   write: (name: string): void => write(BUYER_NAME, name),
 };
 
@@ -99,4 +134,5 @@ export const invitations = {
     write(INVITATIONS, { ...invitationsSchema.parse(read(INVITATIONS) ?? {}), [secret]: next });
     return next;
   },
+  follow: (change: () => void) => follow(INVITATIONS, change),
 };

@@ -13,7 +13,8 @@ const blockSchema = z.object({
   }),
 });
 
-type Answer = { agrees: boolean; text: string };
+/** `agrees` is `null` when there was no answer. */
+type Answer = { agrees: boolean | null; text: string };
 
 /**
  * Compares the block with an independent explorer, straight from this browser. It asks for the
@@ -27,19 +28,22 @@ export function SecondSource({ height, blockTime, txid }: { height: number; bloc
     setState(await compare(height, blockTime, txid));
   };
 
-  if (typeof state === 'object') {
-    return (
-      <p className="second-source" role="status">
-        <Mark status={state.agrees ? 'pass' : 'fail'} />
-        {state.text}
-      </p>
-    );
-  }
+  const answer = typeof state === 'object' ? state : null;
   return (
-    <button type="button" className="button button--quiet" disabled={state === 'asking'} onClick={() => void ask()}>
-      {state === 'asking' && <Spinner label="Asking ZecBlock" />}
-      Ask a second source
-    </button>
+    <>
+      {(!answer || answer.agrees === null) && (
+        <button type="button" className="button button--quiet" disabled={state === 'asking'} onClick={() => void ask()}>
+          {state === 'asking' && <Spinner label="Asking ZecBlock" />}
+          {answer ? 'Ask again' : 'Ask a second source'}
+        </button>
+      )}
+      {answer && (
+        <p className="second-source" role="status">
+          <Mark status={answer.agrees === null ? 'unknown' : answer.agrees ? 'pass' : 'fail'} />
+          {answer.text}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -54,7 +58,7 @@ async function compare(height: number, blockTime: number, txid: string): Promise
     if (!response.ok) throw new Error('No answer');
     block = blockSchema.parse(await response.json()).data;
   } catch {
-    return { agrees: false, text: 'ZecBlock did not answer, so there is no second opinion. Try again later.' };
+    return { agrees: null, text: 'ZecBlock did not answer, so there is no second opinion.' };
   }
   const name = `block ${height.toLocaleString('en-US')}`;
   if (!block.transactions.some((transaction) => transaction.txid === txid)) {

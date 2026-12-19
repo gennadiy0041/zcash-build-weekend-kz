@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import type { RankedBid } from '../../protocol/records.ts';
 import { duration } from '../../protocol/verify.ts';
-import type { Report } from '../../protocol/verify.ts';
+import type { Provenance, Report, VerdictCode } from '../../protocol/verify.ts';
 import { integer, localTime } from '../lib/format.ts';
-import { Glyph, Source } from './basics.tsx';
+import { Glyph, Source, VERDICT_LOOK } from './basics.tsx';
 import type { GlyphName } from './basics.tsx';
 import { Seal } from './seal.tsx';
 import { Timeline, TimelineAxis, useScale } from './timeline.tsx';
@@ -32,7 +32,12 @@ export const marksOf = (bids: readonly RankedBid[]): TimelineMark[] =>
   bids.flatMap((bid) =>
     bid.blockTime === null
       ? []
-      : [{ time: bid.blockTime, kind: bid.standing === 'effective' ? 'counts' : bid.standing === 'late' ? 'late' : 'replaced' }],
+      : [
+          {
+            time: bid.blockTime,
+            kind: bid.standing === 'effective' ? 'counts' : bid.standing === 'late' ? 'late' : 'replaced',
+          },
+        ],
   );
 
 /** The record that counts, or the latest one when none counts. */
@@ -52,13 +57,22 @@ export function outcomeOfRecords(bids: readonly RankedBid[], deadline: number): 
   }
   const late = bids.find((bid) => bid.standing === 'late');
   return late
-    ? { glyph: 'late', tone: 'is-fail', title: 'After the deadline', note: `Late by ${duration(late.blockTime! - deadline)}` }
+    ? {
+        glyph: 'late',
+        tone: 'is-fail',
+        title: 'After the deadline',
+        note: `Late by ${duration(late.blockTime! - deadline)}`,
+      }
     : null;
 }
 
 export function outcomeOfReport({ verdict }: Report): Outcome {
-  if (verdict.code === 'verified') return { glyph: 'fits', tone: 'is-pass', title: 'Verified', note: 'Files match the seal' };
-  return { glyph: verdict.code === 'late' ? 'late' : 'changed', tone: 'is-fail', title: verdict.title, note: 'See the result' };
+  const { glyph, tone } = VERDICT_LOOK[verdict.code];
+  const notes: { [code in VerdictCode]?: string } = {
+    verified: 'Files match the seal',
+    confirming: 'Fewer than 10 confirmations',
+  };
+  return { glyph, tone: `is-${tone}`, title: verdict.title, note: notes[verdict.code] ?? 'See the result' };
 }
 
 /**
@@ -72,8 +86,11 @@ export function Register({
   selected = null,
   onSelect,
   children,
+  people,
 }: {
   rows: readonly RegisterRow[];
+  /** Where the first column comes from: names are never read from Zcash. */
+  people: { from: Provenance; text: string; short: string };
   deadline: number;
   /** Start of the timeline while there are no records yet. */
   since?: number;
@@ -95,7 +112,7 @@ export function Register({
         <thead>
           <tr className="register__sources">
             <th>
-              <span className="group group--server">Reported by Qalyp server</span>
+              <span className={people.from === 'server' ? 'group group--server' : 'group'}>{people.text}</span>
             </th>
             <th colSpan={2}>
               <span className="group group--zcash">Read from Zcash</span>
@@ -109,7 +126,7 @@ export function Register({
             <th scope="col" className="register__axis">
               <TimelineAxis scale={scale} />
             </th>
-            <th scope="col">Record that counts</th>
+            <th scope="col">Record</th>
             <th scope="col">Result</th>
           </tr>
         </thead>
@@ -141,7 +158,7 @@ export function Register({
                   )}
                   <small>{row.note}</small>
                   <span className="only-narrow">
-                    <Source from="server">Server</Source>
+                    <Source from={people.from}>{people.short}</Source>
                   </span>
                 </th>
                 <td className="lane">

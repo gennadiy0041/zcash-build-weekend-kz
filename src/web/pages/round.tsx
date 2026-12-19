@@ -1,9 +1,10 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { ApiError } from '../../client/api.ts';
 import type { OpenedRound, Supplier } from '../../client/buyer.ts';
-import { FileProblem } from '../../client/files.ts';
 import type { LocalFile } from '../../client/files.ts';
+import type { RoundReport } from '../../client/report-pdf.ts';
 import { verifyOnline } from '../../client/verifier.ts';
 import { fingerprint } from '../../protocol/keys.ts';
 import { LIMITS } from '../../protocol/manifest.ts';
@@ -12,13 +13,21 @@ import { readInbox, termsOf } from '../../protocol/records.ts';
 import type { RankedBid } from '../../protocol/records.ts';
 import { utcTime } from '../../protocol/verify.ts';
 import type { Report } from '../../protocol/verify.ts';
-import { CopyField, Notice, Source, Spinner } from '../components/basics.tsx';
+import { Announcement, CopyField, Notice, Source, Spinner } from '../components/basics.tsx';
 import { Dialog, Field, FileList } from '../components/forms.tsx';
-import { marksOf, outcomeOfRecords, outcomeOfReport, recordOf, Register, rowButtonId } from '../components/register.tsx';
+import {
+  marksOf,
+  outcomeOfRecords,
+  outcomeOfReport,
+  recordOf,
+  Register,
+  rowButtonId,
+} from '../components/register.tsx';
 import type { Outcome, RegisterRow } from '../components/register.tsx';
 import { ReportView } from '../components/report.tsx';
-import { PhaseTag, SealProgress, TimeLeft } from '../components/round-parts.tsx';
+import { Outdated, PhaseTag, SealProgress, StillReading, TimeLeft } from '../components/round-parts.tsx';
 import { Seal } from '../components/seal.tsx';
+import { useTakeOverFocus } from '../lib/focus.ts';
 import { explorerLink, integer, localTime, plural, shorten, zoneOf } from '../lib/format.ts';
 import { fileSlug, messageOf, saveFile, useTask, useTitle } from '../lib/hooks.ts';
 import { useSession } from '../session.tsx';
@@ -29,7 +38,10 @@ type Entry = { supplier: Supplier; bids: RankedBid[]; counts: RankedBid | null }
 /** A proposal that was decrypted in this browser. Its result is computed again while blocks arrive. */
 type Opened = { receipt: BidReceipt; files: LocalFile[] };
 type OpenedBids = { [supplier: string]: Opened };
-type Reports = { [supplier: string]: Report | undefined };
+type Reports = { [supplier: string]: { report: Report | undefined; problem: string | null } };
+
+/** The server looks at a new round for the first time after some seconds. Nothing can be there before. */
+const NEW_ROUND_MS = 60_000;
 
 export function RoundPage() {
   const { id = '' } = useParams();
@@ -59,7 +71,7 @@ export function RoundPage() {
       </div>
     );
   }
-  return <RoundView round={round} />;
+  return <RoundView round={round} problem={error ? messageOf(error) : null} />;
 }
 
 function NotYours() {
@@ -68,8 +80,8 @@ function NotYours() {
       <header className="page__head">
         <h1>This round is not in this browser</h1>
         <p>
-          Rounds open only with the key of the workspace that created them. Use the browser in which you opened the round, or
-          load its key file under Your rounds.
+          Rounds open only with the key of the workspace that created them. Use the browser in which you opened the
+          round, or load its key file under Your rounds.
         </p>
       </header>
       <Link className="button" to="/rounds">
@@ -79,7 +91,7 @@ function NotYours() {
   );
 }
 
-function RoundView({ round }: { round: OpenedRound }) {
+function RoundView({ round, problem }: { round: OpenedRound; problem: string | null }) {
   const inbox = useMemo(() => readInbox(round.evidence, termsOf(round.receipt.opening)), [round]);
   const entries = useMemo(
     () =>
@@ -98,8 +110,10 @@ function RoundView({ round }: { round: OpenedRound }) {
   const sealed = round.seal.progress === 'recorded';
   const current = entries.find((entry) => entry.supplier.id === selected) ?? null;
   const sealedCount = entries.filter((entry) => entry.counts).length;
-  const result = current && reports[current.supplier.id];
+  const checked = current && reports[current.supplier.id];
+  const result = checked?.report;
   const invitationsLeft = round.invitationLimit - entries.length;
+  const state = stateOf(round);
 
   return (
     <>
@@ -129,16 +143,28 @@ function RoundView({ round }: { round: OpenedRound }) {
         {!sealed && (
           <section className="being-sealed">
             <div>
-              <h2>Sealing your requirements</h2>
-              <p>You can invite suppliers now. They see the requirements as soon as the record is in a block.</p>
+              <h2>{round.phase === 'open' ? 'Sealing your requirements' : 'Your requirements were not sealed'}</h2>
+              <p>
+                {round.phase === 'open'
+                  ? 'You can invite suppliers now. They see the requirements as soon as the record is in a block.'
+                  : 'The record did not reach Zcash before the deadline, so this round did not take place. No supplier has seen the requirements.'}
+              </p>
             </div>
             <SealProgress seal={round.seal} phase={round.phase} />
           </section>
         )}
+        {problem && <Outdated problem={problem} />}
+        {!round.read && Date.now() - round.createdAt > NEW_ROUND_MS && <StillReading />}
+        {inbox.foreignRound && (
+          <Notice tone="fail" title="This round cannot be used">
+            Somebody recorded another round at its address first, so no bid in it could be verified. Suppliers are not
+            let in. Open a new round.
+          </Notice>
+        )}
         {round.phase === 'closing' && (
           <Notice tone="wait" title="The deadline has passed. The chain is closing the round.">
-            The next block could still carry an earlier time. When the median of the last 11 block times reaches the deadline,
-            usually after about three minutes, nothing more can arrive on time.
+            The next block could still carry an earlier time. When the median of the last 11 block times reaches the
+            deadline, usually after about three minutes, nothing more can arrive on time.
           </Notice>
         )}
       </div>
@@ -156,10 +182,10 @@ function RoundView({ round }: { round: OpenedRound }) {
         </div>
         <div>
           <dt>Sealed on time</dt>
-          <dd>
-            {sealedCount} of {plural(entries.length, 'supplier')}
+          <dd>{entries.length === 0 ? 'No bids yet' : `${sealedCount} of ${plural(entries.length, 'supplier')}`}</dd>
+          <dd className="round-facts__note">
+            {plural([...inbox.bids.values()].flat().length, 'bid record')} at the round address
           </dd>
-          <dd className="round-facts__note">{plural([...inbox.bids.values()].flat().length, 'bid record')} at the round address</dd>
           <dd>
             <Source from="zcash" />
           </dd>
@@ -176,14 +202,8 @@ function RoundView({ round }: { round: OpenedRound }) {
         </div>
         <div>
           <dt>Result</dt>
-          <dd>{round.phase === 'closed' ? (round.settled ? 'Final list' : 'Confirming') : 'Bids are locked'}</dd>
-          <dd className="round-facts__note">
-            {round.phase === 'closed'
-              ? round.settled
-                ? `Closed by the chain at block ${integer(round.closedHeight ?? round.evidence.tipHeight)}`
-                : 'Waiting for 10 confirmations'
-              : 'Released when the chain has closed the round'}
-          </dd>
+          <dd>{state.title}</dd>
+          <dd className="round-facts__note">{state.note}</dd>
           <dd>
             <Source from={round.phase === 'closed' ? 'zcash' : 'server'} />
           </dd>
@@ -192,6 +212,7 @@ function RoundView({ round }: { round: OpenedRound }) {
 
       <div className={`desk ${current ? 'desk--open' : ''}`}>
         <Register
+          people={{ from: 'server', text: 'You and Qalyp server', short: 'You and Qalyp' }}
           rows={rowsOf(round, entries, reports)}
           deadline={round.deadline}
           since={Math.floor(round.createdAt / 1000)}
@@ -216,6 +237,7 @@ function RoundView({ round }: { round: OpenedRound }) {
             entry={current}
             opened={opened[current.supplier.id] ?? null}
             report={result ?? null}
+            problem={checked?.problem ?? null}
             onOpened={(proposal) => setOpened((all) => ({ ...all, [current.supplier.id]: proposal }))}
             onClose={() => {
               setSelected(null);
@@ -224,6 +246,7 @@ function RoundView({ round }: { round: OpenedRound }) {
           />
         )}
       </div>
+      <Announcement report={result} />
       {result && (
         <section className="opened" id="result" key={current!.supplier.id}>
           <ReportView report={result} />
@@ -231,11 +254,25 @@ function RoundView({ round }: { round: OpenedRound }) {
       )}
 
       <div className="page page--wide page--tight">
-        <Exports round={round} entries={entries} opened={opened} onOpened={(more) => setOpened((all) => ({ ...all, ...more }))} />
+        <Exports
+          round={round}
+          entries={entries}
+          opened={opened}
+          onOpened={(more) => setOpened((all) => ({ ...all, ...more }))}
+        />
       </div>
       <InviteDialog round={round} open={inviting} onClose={() => setInviting(false)} />
     </>
   );
+}
+
+/** The last of the four facts under the title. */
+function stateOf({ phase, seal, settled, closedHeight, evidence }: OpenedRound): { title: string; note: string } {
+  if (phase !== 'closed') return { title: 'Bids are locked', note: 'Released when the chain has closed the round' };
+  if (seal.progress !== 'recorded') return { title: 'Not sealed', note: 'The round did not take place' };
+  return settled
+    ? { title: 'Final list', note: `Closed by the chain at block ${integer(closedHeight ?? evidence.tipHeight)}` }
+    : { title: 'Confirming', note: 'Waiting for 10 confirmations' };
 }
 
 /** Verifies every opened proposal, and again every ten seconds while confirmations are missing. */
@@ -244,14 +281,24 @@ function useReports(opened: OpenedBids): Reports {
   const ids = Object.keys(opened);
   const results = useQueries({
     queries: ids.map((id) => ({
-      queryKey: ['opened', opened[id]!.receipt.memo],
-      queryFn: () => verifyOnline(api, opened[id]!.receipt, opened[id]!.files.map((file) => file.entry)),
+      queryKey: ['opened', opened[id]!.receipt, opened[id]!.files.map((file) => file.entry)],
+      queryFn: () =>
+        verifyOnline(
+          api,
+          opened[id]!.receipt,
+          opened[id]!.files.map((file) => file.entry),
+        ),
       staleTime: Infinity,
       refetchInterval: (query: { state: { data?: Report } }) =>
         query.state.data?.verdict.code === 'confirming' ? 10_000 : (false as const),
     })),
   });
-  return Object.fromEntries(ids.map((id, index) => [id, results[index]!.data]));
+  return Object.fromEntries(
+    ids.map((id, index) => {
+      const { data, error } = results[index]!;
+      return [id, { report: data, problem: error && !data ? messageOf(error) : null }];
+    }),
+  );
 }
 
 // Register ---------------------------------------------------------------------------------------
@@ -279,7 +326,9 @@ function rowsOf(round: OpenedRound, entries: Entry[], reports: Reports): Registe
     record: blockTime && height ? { seal: round.commitment, time: blockTime, height, faded: false } : null,
     outcome: height
       ? { glyph: 'fits', tone: 'is-pass', title: 'Sealed', note: 'Fixed for both sides' }
-      : { glyph: 'waiting', tone: 'is-wait', title: 'Sealing now', note: 'Waiting for a block' },
+      : round.phase === 'open'
+        ? { glyph: 'waiting', tone: 'is-wait', title: 'Sealing now', note: 'Waiting for a block' }
+        : { glyph: 'none', tone: 'is-fail', title: 'Not on Zcash', note: 'The round did not take place' },
     fixed: true,
   };
   return [
@@ -291,10 +340,13 @@ function rowsOf(round: OpenedRound, entries: Entry[], reports: Reports): Registe
       marks: marksOf(entry.bids),
       empty: 'Nothing recorded',
       record: recordOf(entry.bids),
-      outcome: outcomeOf(entry, round, reports[entry.supplier.id]),
+      outcome: outcomeOf(entry, round, reports[entry.supplier.id]?.report),
     })),
   ];
 }
+
+/** Names are typed by hand, once by the buyer and once by the supplier. */
+const sameName = (a: string | null, b: string): boolean => a?.trim().toLowerCase() === b.trim().toLowerCase();
 
 // Supplier panel ---------------------------------------------------------------------------------
 
@@ -305,6 +357,7 @@ function SupplierPanel({
   entry,
   opened,
   report,
+  problem,
   onOpened,
   onClose,
 }: {
@@ -312,6 +365,8 @@ function SupplierPanel({
   entry: Entry;
   opened: Opened | null;
   report: Report | null;
+  /** Why the opened proposal could not be checked. */
+  problem: string | null;
   onOpened: (opened: Opened) => void;
   onClose: () => void;
 }) {
@@ -325,7 +380,8 @@ function SupplierPanel({
   // On a narrow screen the details open below the register, where nobody would notice them.
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (panel.current && panel.current.getBoundingClientRect().top > window.innerHeight - 160) panel.current.scrollIntoView();
+    if (panel.current && panel.current.getBoundingClientRect().top > window.innerHeight - 160)
+      panel.current.scrollIntoView();
   }, []);
 
   return (
@@ -352,10 +408,16 @@ function SupplierPanel({
           {report ? (
             <>
               <p className="panel__note">These files were decrypted in this browser. {report.verdict.summary}</p>
-              <a className="button button--quiet" href="#result">
-                See the full result
-              </a>
+              {!sameName(report.subject.supplier, supplier.name) && (
+                <Notice tone="wait" title="The bid names another company">
+                  You invited {supplier.name}. The sealed proposal says {report.subject.supplier}. Ask the supplier
+                  which name is right.
+                </Notice>
+              )}
+              <ResultLink />
             </>
+          ) : problem ? (
+            <Notice tone="fail" title={problem} />
           ) : (
             <p className="loading">
               <Spinner label="" /> Comparing them with the record on Zcash
@@ -366,15 +428,15 @@ function SupplierPanel({
         <>
           {bids.length > 0 && (
             <ol className="versions">
-              {[...bids].reverse().map((bid, index) => (
+              {[...bids].reverse().map((bid) => (
                 <li key={bid.memo}>
                   <Seal value={bid.record.commitment} tone={bid.standing === 'effective' ? 'ink' : 'faded'} />
                   <div>
-                    <b>Version {bids.length - index}</b>
+                    <b>Version {bid.record.version}</b>
                     <small>{bid.blockTime ? utcTime(bid.blockTime) : 'Not in a block yet'}</small>
                     <small>
                       <a href={explorerLink(bid.txid)} target="_blank" rel="noreferrer">
-                        <code>{shorten(bid.txid, 8, 6)}</code>
+                        <code>{shorten(bid.txid, 8, 6)}</code> on ZecBlock
                       </a>
                     </small>
                   </div>
@@ -442,10 +504,21 @@ function SupplierPanel({
   );
 }
 
+/** Takes the place of the button that opened the proposal. */
+function ResultLink() {
+  const link = useTakeOverFocus<HTMLAnchorElement>();
+  return (
+    <a ref={link} className="button button--quiet" href="#result">
+      See the full result
+    </a>
+  );
+}
+
 function proposalNote(round: OpenedRound, { supplier, counts, bids }: Entry): string {
   const delivered = supplier.proposals.some((proposal) => proposal.commitment === counts?.record.commitment);
   if (round.phase === 'closed') {
-    if (counts) return 'The supplier kept the proposal and has not opened it yet. You can ask them to open it through their link.';
+    if (counts)
+      return 'The supplier kept the proposal and has not opened it yet. You can ask them to open it through their link.';
     return bids.length > 0
       ? 'The record came after the deadline, so the proposal is not released.'
       : 'This supplier has no record in this round.';
@@ -457,7 +530,7 @@ function proposalNote(round: OpenedRound, { supplier, counts, bids }: Entry): st
   }
   return supplier.acceptedAt
     ? 'The supplier has opened the requirements and has not sealed a bid yet.'
-    : 'The supplier has not opened the link yet.';
+    : 'The supplier has not accepted the invitation yet. We cannot see whether the link was opened.';
 }
 
 // Export -----------------------------------------------------------------------------------------
@@ -481,9 +554,13 @@ function Exports({
   const report = () =>
     void reporting.run(async () => {
       const requirements = await buyer!.requirements(round.id);
-      const own = await verifyOnline(api, round.receipt, requirements.map((file) => file.entry));
+      const own = await verifyOnline(
+        api,
+        round.receipt,
+        requirements.map((file) => file.entry),
+      );
       const proposals: OpenedBids = {};
-      const reports = [own];
+      const reports: RoundReport[] = [{ report: own }];
       const others: { name: string; status: string; note: string }[] = [];
       for (const entry of entries) {
         const { supplier } = entry;
@@ -497,11 +574,19 @@ function Exports({
           const proposal = opened[supplier.id] ?? (await buyer!.openProposal(round.id, released.commitment));
           proposals[supplier.id] = proposal;
           // Verified at this moment, so the report never repeats an older result.
-          reports.push(await verifyOnline(api, proposal.receipt, proposal.files.map((file) => file.entry)));
+          const report = await verifyOnline(
+            api,
+            proposal.receipt,
+            proposal.files.map((file) => file.entry),
+          );
+          reports.push({
+            report,
+            invitedAs: sameName(report.subject.supplier, supplier.name) ? undefined : supplier.name,
+          });
         } catch (error) {
-          // One unreadable proposal must not stop the report about all the others.
-          if (!(error instanceof FileProblem)) throw error;
-          others.push({ name: supplier.name, status: 'Not readable', note: error.message });
+          // One bad proposal must not stop the report about all the others. A lost connection does.
+          if (error instanceof ApiError) throw error;
+          others.push({ name: supplier.name, status: 'Not readable', note: messageOf(error) });
         }
       }
       onOpened(proposals);
@@ -514,9 +599,15 @@ function Exports({
       <div>
         <h2>Report for the file</h2>
         <p>
-          Opens and verifies every released proposal in this browser, and puts the results with all block data into one PDF.
+          Opens and verifies every released proposal in this browser, and puts the results with all block data into one
+          PDF.
         </p>
-        <button type="button" className="button" disabled={round.phase !== 'closed' || reporting.running} onClick={report}>
+        <button
+          type="button"
+          className="button"
+          disabled={round.phase !== 'closed' || !round.read || reporting.running}
+          onClick={report}
+        >
           {reporting.running && <Spinner label="Creating the report" />}
           Create the round report
         </button>
@@ -526,8 +617,12 @@ function Exports({
       <div>
         <h2>Access for an auditor</h2>
         <p>
-          The round receipt contains a read-only key for this round. It shows every record, and nothing of your other rounds.
-          It cannot spend and cannot open files.
+          The round receipt contains a read-only key for this round. It shows every record, and nothing of your other
+          rounds. It cannot spend and cannot open files.
+        </p>
+        <p>
+          The fingerprint of your signing key in this round is <code>{fingerprint(round.terms.buyer.signingKey)}</code>.
+          Publish it with your call for bids. Then everybody can tell your round from one that uses your name.
         </p>
         <button
           type="button"
@@ -616,8 +711,8 @@ function InviteDialog({ round, open, onClose }: { round: OpenedRound; open: bool
         <>
           <CopyField value={invitation.link} label="invitation link" />
           <p>
-            The link opens the requirements and can be accepted once. The part after the # sign is a secret that never reaches
-            our server, so we cannot send the link for you.
+            The link opens the requirements and can be accepted once. The part after the # sign is a secret that never
+            reaches our server, so we cannot send the link for you.
           </p>
           <div className="dialog__foot">
             <a className="button button--quiet" href={mail}>
@@ -651,7 +746,11 @@ function InviteDialog({ round, open, onClose }: { round: OpenedRound; open: bool
             });
           }}
         >
-          <Field label="Name of the supplier" hint="Only you see this name. It is stored encrypted." problem={creating.problem}>
+          <Field
+            label="Name of the supplier"
+            hint="Only you see this name. It is stored encrypted."
+            problem={creating.problem}
+          >
             {(ids) => (
               <input
                 {...ids}

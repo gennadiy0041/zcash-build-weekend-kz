@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { checkFiles, mergeFiles } from '../../client/files.ts';
 import type { LocalFile } from '../../client/files.ts';
@@ -9,15 +9,16 @@ import { verifyOnline } from '../../client/verifier.ts';
 import { commit } from '../../protocol/commitment.ts';
 import { fingerprint } from '../../protocol/keys.ts';
 import { key32, LIMITS } from '../../protocol/manifest.ts';
-import { makeRoundReceipt } from '../../protocol/receipt.ts';
+import { versionOf } from '../../protocol/memo.ts';
+import { checkReceipt, makeRoundReceipt, parseReceipt } from '../../protocol/receipt.ts';
 import type { BidReceipt } from '../../protocol/receipt.ts';
 import { readInbox } from '../../protocol/records.ts';
 import type { BidStanding } from '../../protocol/records.ts';
 import type { InvitationDetail, SealView } from '../../shared/api.ts';
-import { Mark, Notice, Source, Spinner } from '../components/basics.tsx';
+import { Mark, NextHeading, Notice, Source, Spinner } from '../components/basics.tsx';
 import { Field, FileDrop, FileList, Option } from '../components/forms.tsx';
 import { ReportView } from '../components/report.tsx';
-import { PhaseTag, SealProgress, TimeLeft } from '../components/round-parts.tsx';
+import { Outdated, PhaseTag, SealProgress, StillReading, TimeLeft } from '../components/round-parts.tsx';
 import { Seal } from '../components/seal.tsx';
 import { integer, localTime, zoneOf } from '../lib/format.ts';
 import { fileSlug, messageOf, saveFile, useTask, useTitle } from '../lib/hooks.ts';
@@ -50,13 +51,22 @@ function Unusable({ title, children }: { title: string; children?: string }) {
   );
 }
 
+const codeOf = (error: Error | null): unknown => (error && 'code' in error ? error.code : null);
+
 function Invitation({ secret }: { secret: string }) {
   const { api } = useSession();
   const [saved, setSaved] = useState<SavedInvitation>(() => invitations.open(secret));
   const supplier = useMemo(() => new Supplier(api, secret, saved.ownSecret), [api, secret, saved.ownSecret]);
   const save: Save = (change) => setSaved(invitations.save(secret, change));
+  useEffect(() => invitations.follow(() => setSaved(invitations.open(secret))), [secret]);
 
-  const opened = useQuery({ queryKey: ['invited', supplier.token], queryFn: () => supplier.open(), staleTime: Infinity });
+  const opened = useQuery({
+    queryKey: ['invited', supplier.token],
+    queryFn: () => supplier.open(),
+    staleTime: Infinity,
+    // The link can arrive before the buyer's record is in a block. The page then opens by itself.
+    refetchInterval: (query) => (codeOf(query.state.error) === 'not-sealed-yet' ? 5_000 : false),
+  });
   const live = useQuery({
     queryKey: ['invitation', supplier.token],
     queryFn: () => supplier.detail(),
@@ -65,14 +75,33 @@ function Invitation({ secret }: { secret: string }) {
   });
   useTitle(opened.data?.opening.manifest.title ?? 'Invitation');
 
-  if (opened.error) {
-    const gone = 'status' in opened.error && opened.error.status === 404;
-    return gone ? (
+  if (codeOf(opened.error) === 'not-sealed-yet') {
+    return (
+      <div className="page">
+        <header className="page__head">
+          <h1>The buyer is sealing the requirements</h1>
+          <p>
+            You can read them as soon as the buyer’s record is in a Zcash block. This usually takes a minute, and the
+            page opens by itself.
+          </p>
+        </header>
+        <p className="loading" role="status">
+          <Spinner label="" /> Waiting for the record of the buyer
+        </p>
+      </div>
+    );
+  }
+  if (codeOf(opened.error) === 'never-sealed') {
+    return <Unusable title="This round did not take place">{messageOf(opened.error)}</Unusable>;
+  }
+  const failure = opened.error ?? (codeOf(live.error) === 'unknown-invitation' ? live.error : null);
+  if (failure) {
+    return codeOf(failure) === 'unknown-invitation' ? (
       <Unusable title="This invitation is no longer valid">
         The buyer has taken it back, or the link was copied incompletely. Ask the buyer for a new link.
       </Unusable>
     ) : (
-      <Unusable title="The invitation could not be opened">{messageOf(opened.error)}</Unusable>
+      <Unusable title="The invitation could not be opened">{messageOf(failure)}</Unusable>
     );
   }
   if (!opened.data) {
@@ -90,14 +119,13 @@ function Invitation({ secret }: { secret: string }) {
   return (
     <div className="page">
       <Head round={opened.data} detail={detail} />
+      {live.error && <Outdated problem={messageOf(live.error)} />}
+      {!detail.read && <StillReading />}
       <div className="columns">
         <div className="form">
           <Requirements round={opened.data} detail={detail} />
           {taken ? (
-            <Notice tone="fail" title="This invitation was accepted in another browser">
-              Bids can only be sealed in the browser that accepted it, because the signing key never leaves that browser. If
-              that was not you or your colleague, tell the buyer now.
-            </Notice>
+            <Elsewhere supplier={supplier} detail={detail} />
           ) : opened.data.genuine ? (
             detail.supplierKey === null ? (
               <Accept supplier={supplier} saved={saved} save={save} detail={detail} />
@@ -106,9 +134,55 @@ function Invitation({ secret }: { secret: string }) {
             )
           ) : null}
         </div>
-        <Guide detail={detail} signingKey={detail.supplierKey ?? supplier.signingKey} accepted={detail.supplierKey !== null} />
+        <Guide detail={detail} signingKey={supplier.signingKey} accepted={detail.supplierKey === supplier.signingKey} />
       </div>
     </div>
+  );
+}
+
+/** The page in a browser that did not accept the invitation: of a colleague, or after a loss of data. */
+function Elsewhere({ supplier, detail }: { supplier: Supplier; detail: InvitationDetail }) {
+  const [receipt, setReceipt] = useState<BidReceipt | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const take = ([file]: LocalFile[]) => {
+    const parsed = file ? parseReceipt(new TextDecoder().decode(file.bytes)) : null;
+    const fits =
+      parsed !== null &&
+      !('problem' in parsed) &&
+      parsed.kind === 'bid' &&
+      checkReceipt(parsed).ok &&
+      commit(parsed.round) === detail.commitment &&
+      parsed.opening.manifest.supplier.signingKey === detail.supplierKey;
+    setReceipt(fits ? parsed : null);
+    setProblem(fits ? null : 'This is not a receipt of the supplier who accepted this invitation.');
+  };
+  return (
+    <>
+      <Notice tone="wait" title="This invitation was accepted in another browser">
+        Bids can only be sealed there, because the signing key never leaves that browser. If it was not you or your
+        colleague, tell the buyer now.
+      </Notice>
+      <section className="form__section">
+        <h2>Open your bid with the receipt</h2>
+        {detail.phase !== 'closed' ? (
+          <p>
+            If you keep your proposal yourself and lose that browser, come back after closing with the receipt you
+            saved.
+          </p>
+        ) : receipt ? (
+          <OpenBid supplier={supplier} receipt={receipt} />
+        ) : (
+          <>
+            <p>
+              If you kept your proposal yourself, you can hand it over here. You need the receipt of the bid that
+              counts.
+            </p>
+            <FileDrop title="Drop the receipt here." hint="Checked on this device" multiple={false} onFiles={take} />
+            {problem && <Notice tone="fail" title={problem} />}
+          </>
+        )}
+      </section>
+    </>
   );
 }
 
@@ -140,10 +214,10 @@ function Requirements({ round, detail }: { round: InvitedRound; detail: Invitati
       <h2>Requirements</h2>
       {!round.genuine ? (
         <Notice tone="fail" title="Do not bid on these documents">
-          They do not match the seal of this round. Someone replaced them after sealing. Contact the buyer through another
-          channel.
+          They do not match the seal of this round. Someone replaced them after sealing. Contact the buyer through
+          another channel.
         </Notice>
-      ) : roundSeal.height ? (
+      ) : (
         <div className="genuine">
           <Seal value={detail.commitment} label="Seal of the round" />
           <div>
@@ -151,16 +225,13 @@ function Requirements({ round, detail }: { round: InvitedRound; detail: Invitati
               <Mark status="pass" /> These are the sealed requirements
             </strong>
             <p>
-              The documents, the deadline and the buyer’s key produce exactly the seal in block {integer(roundSeal.height)}. If
-              the buyer changes a single character later, your bid will still name this version.
+              The documents, the deadline and the buyer’s key produce exactly the seal{' '}
+              {roundSeal.height ? `in block ${integer(roundSeal.height)}` : 'that the buyer recorded'}. If the buyer
+              changes a single character later, your bid will still name this version.
             </p>
             <Source from="device" />
           </div>
         </div>
-      ) : (
-        <Notice tone="wait" title="The seal of this round is not in a block yet">
-          You can read the documents now. Wait for the seal before you send a bid.
-        </Notice>
       )}
       <FileList
         files={round.requirements}
@@ -208,8 +279,8 @@ function Accept({ supplier, saved, save, detail }: Shared) {
     >
       <h2>Accept the invitation</h2>
       <p>
-        Accepting creates a signing key in this browser. Nobody else, not even the buyer, can seal a bid in your name. You are
-        not obliged to bid.
+        Accepting creates a signing key in this browser. Nobody else, not even the buyer, can seal a bid in your name.
+        You are not obliged to bid.
       </p>
       <Field label="Your company" hint="The buyer sees this name when your bid is opened." problem={accepting.problem}>
         {(ids) => (
@@ -242,15 +313,15 @@ function Bids({ supplier, saved, save, round, detail }: Shared & { round: Invite
   const [replacing, setReplacing] = useState(false);
   const sealedVersions = [...detail.seals].reverse();
   const open = detail.phase === 'open';
-  const canSeal = open && detail.roundSeal.progress === 'recorded';
-  const showForm = canSeal && (detail.seals.length === 0 || replacing);
+  const showForm = open && (detail.seals.length === 0 || replacing);
   return (
     <>
       {sealedVersions.map((seal, index) => (
         <Version
           key={seal.memo}
-          number={sealedVersions.length - index}
+          number={versionOf(seal.memo)}
           seal={seal}
+          replaced={index > 0}
           standing={ranked.find((bid) => bid.memo === seal.memo)?.standing ?? null}
           receipt={saved.receipts.find((receipt) => receipt.memo === seal.memo) ?? null}
           supplier={supplier}
@@ -263,22 +334,18 @@ function Bids({ supplier, saved, save, round, detail }: Shared & { round: Invite
           saved={saved}
           save={save}
           round={round}
+          detail={detail}
           replacing={replacing}
           onDone={() => setReplacing(false)}
         />
       )}
-      {canSeal && !showForm && (
+      {open && !showForm && (
         <div className="actions">
           <button type="button" className="button button--quiet" onClick={() => setReplacing(true)}>
             Replace my bid
           </button>
-          <p className="fine">The latest version before the deadline counts. Earlier ones stay visible on record.</p>
+          <p className="fine">The newest version before the deadline counts. Earlier ones stay visible on record.</p>
         </div>
-      )}
-      {open && !canSeal && (
-        <Notice tone="wait" title="Waiting for the seal of the round">
-          You can seal your bid as soon as the buyer’s record is in a block. This usually takes a minute.
-        </Notice>
       )}
       {!open && detail.seals.length === 0 && (
         <Notice tone="wait" title="The deadline has passed">
@@ -294,9 +361,10 @@ function SealForm({
   saved,
   save,
   round,
+  detail,
   replacing,
   onDone,
-}: Omit<Shared, 'detail'> & { round: InvitedRound; replacing: boolean; onDone: () => void }) {
+}: Shared & { round: InvitedRound; replacing: boolean; onDone: () => void }) {
   const queries = useQueryClient();
   const status = useStatus();
   const [files, setFiles] = useState<LocalFile[]>([]);
@@ -304,13 +372,14 @@ function SealForm({
   const [chosenMethod, setMethod] = useState<'relay' | 'wallet' | null>(null);
   const [name, setName] = useState(saved.name);
   const sealing = useTask();
-  const relayReady = ['ready', 'refilling'].includes(status.data?.relay.state ?? '');
+  const relayReady = status.data?.relay.available ?? false;
   const method = chosenMethod ?? (status.data && !relayReady ? 'wallet' : 'relay');
 
   const submit = () =>
     void sealing.run(async () => {
       checkFiles(files);
-      const receipt = supplier.prepareBid({ name: name.trim(), files, round: round.opening });
+      const version = supplier.nextVersion(detail);
+      const receipt = supplier.prepareBid({ name: name.trim(), files, round: round.opening, version });
       // The receipt is kept before anything is sent, so a lost connection cannot lose it.
       save({ name: name.trim(), receipt });
       await supplier.sealBid(receipt, files, { method, automatic });
@@ -326,7 +395,7 @@ function SealForm({
         submit();
       }}
     >
-      <h2>{replacing ? 'Replace your bid' : 'Seal your bid'}</h2>
+      <NextHeading>{replacing ? 'Replace your bid' : 'Seal your bid'}</NextHeading>
       <div className="field">
         <span className="field__label">Proposal</span>
         <FileDrop
@@ -334,32 +403,62 @@ function SealForm({
           hint={`Any file type, up to ${LIMITS.packageBytes / 1024 / 1024} MB together`}
           onFiles={(added) => setFiles((current) => mergeFiles(current, added))}
         />
-        {files.length > 0 && <FileList files={files} onRemove={(file) => setFiles(files.filter((other) => other !== file))} />}
+        {files.length > 0 && (
+          <FileList files={files} onRemove={(file) => setFiles(files.filter((other) => other !== file))} />
+        )}
       </div>
       <Field label="Your company" hint="Sealed together with the proposal.">
         {(ids) => (
-          <input {...ids} className="input" value={name} maxLength={LIMITS.party} required onChange={(event) => setName(event.target.value)} />
+          <input
+            {...ids}
+            className="input"
+            value={name}
+            maxLength={LIMITS.party}
+            required
+            onChange={(event) => setName(event.target.value)}
+          />
         )}
       </Field>
       <fieldset>
         <legend className="field__label">How the buyer gets the proposal</legend>
-        <Option name="delivery" title="Release it when the round closes" checked={automatic} onSelect={() => setAutomatic(true)}>
-          The proposal is uploaded now, encrypted to the buyer’s key. Qalyp cannot read it and hands it over only after the round
-          has closed. You do not have to come back.
+        <Option
+          name="delivery"
+          title="Release it when the round closes"
+          checked={automatic}
+          onSelect={() => setAutomatic(true)}
+        >
+          The proposal is uploaded now, encrypted to the buyer’s key. Qalyp cannot read it and hands it over only after
+          the round has closed. You do not have to come back.
         </Option>
-        <Option name="delivery" title="Keep it and open it myself" checked={!automatic} onSelect={() => setAutomatic(false)}>
-          Nothing is uploaded now. After closing you return to this link and open the bid. Choose this if you do not want to
-          rely on Qalyp to hold it back.
+        <Option
+          name="delivery"
+          title="Keep it and open it myself"
+          checked={!automatic}
+          onSelect={() => setAutomatic(false)}
+        >
+          Nothing is uploaded now. After closing you return to this link and open the bid. Choose this if you do not
+          want to rely on Qalyp to hold it back.
         </Option>
       </fieldset>
       <fieldset>
         <legend className="field__label">Record on Zcash</legend>
-        <Option name="method" title="Qalyp sends it" checked={method === 'relay'} disabled={!relayReady} onSelect={() => setMethod('relay')}>
+        <Option
+          name="method"
+          title="Qalyp sends it"
+          checked={method === 'relay'}
+          disabled={!relayReady}
+          onSelect={() => setMethod('relay')}
+        >
           {relayReady
             ? 'We pay the network fee. The record is signed by you, so we cannot change it.'
             : 'Not available right now: the paying wallet of this server is empty or has reached its daily limit.'}
         </Option>
-        <Option name="method" title="I send it from my own wallet" checked={method === 'wallet'} onSelect={() => setMethod('wallet')}>
+        <Option
+          name="method"
+          title="I send it from my own wallet"
+          checked={method === 'wallet'}
+          onSelect={() => setMethod('wallet')}
+        >
           You get a payment link and a QR code for any shielded testnet wallet.
         </Option>
       </fieldset>
@@ -389,6 +488,7 @@ const STANDING_TEXT: { [S in BidStanding]: { text: string; className: string } }
 function Version({
   number,
   seal,
+  replaced,
   standing,
   receipt,
   supplier,
@@ -396,6 +496,8 @@ function Version({
 }: {
   number: number;
   seal: SealView;
+  /** Whether a newer version exists. */
+  replaced: boolean;
   standing: BidStanding | null;
   receipt: BidReceipt | null;
   supplier: Supplier;
@@ -412,13 +514,13 @@ function Version({
   return (
     <section className="form__section version">
       <div className="version__head">
-        <h2>Your bid, version {number}</h2>
+        <NextHeading>Your bid, version {number}</NextHeading>
         {tag && <span className={tag.className}>{tag.text}</span>}
       </div>
       <div className="version__body">
         <Seal value={seal.commitment} label="Seal of your bid" tone={standing === 'superseded' ? 'faded' : 'ink'} />
         <div>
-          <SealProgress seal={seal} phase={detail.phase} />
+          <SealProgress seal={seal} phase={detail.phase} replaced={replaced} />
           {seal.blockTime && (
             <p className="fine">
               Block time {localTime(seal.blockTime)} {zoneOf(seal.blockTime)}
@@ -426,17 +528,17 @@ function Version({
           )}
         </div>
       </div>
-      {complete ? (
+      {replaced && seal.progress === 'failed' ? null : complete ? (
         <ReceiptBox receipt={complete} detail={detail} />
       ) : (
         <Notice tone="wait" title="The receipt of this version is not in this browser">
-          It was sealed elsewhere, or the browser data was cleared. Use the receipt file that you saved.
+          Use the receipt file that you saved.
         </Notice>
       )}
       {standing === 'effective' && detail.phase === 'closed' && !delivered && complete && (
         <OpenBid supplier={supplier} receipt={complete} />
       )}
-      {delivered && standing !== 'superseded' && standing !== 'late' && (
+      {delivered && (standing === 'effective' || (standing === null && detail.phase === 'open' && !replaced)) && (
         <p className="fine">
           {detail.phase === 'closed'
             ? 'Your proposal was released to the buyer.'
@@ -466,7 +568,11 @@ function ReceiptBox({ receipt, detail }: { receipt: BidReceipt; detail: Invitati
             : 'Keep it private until the round has closed. It can confirm the contents of your bid.'}
         </p>
       </div>
-      <button type="button" className="button button--quiet" onClick={() => saveFile(name, JSON.stringify(receipt, null, 2))}>
+      <button
+        type="button"
+        className="button button--quiet"
+        onClick={() => saveFile(name, JSON.stringify(receipt, null, 2))}
+      >
         Save the receipt
       </button>
     </div>
@@ -476,19 +582,24 @@ function ReceiptBox({ receipt, detail }: { receipt: BidReceipt; detail: Invitati
 function OpenBid({ supplier, receipt }: { supplier: Supplier; receipt: BidReceipt }) {
   const queries = useQueryClient();
   const [files, setFiles] = useState<LocalFile[]>([]);
+  const [done, setDone] = useState(false);
   const opening = useTask();
+  if (done) return <Notice tone="pass" title="Your proposal was delivered to the buyer." />;
   return (
     <div className="open-bid">
       <h3>Open your bid for the buyer</h3>
       <p>
-        Add the proposal exactly as you sealed it: {receipt.opening.manifest.documents.map((entry) => entry.name).join(', ')}.
+        Add the proposal exactly as you sealed it:{' '}
+        {receipt.opening.manifest.documents.map((entry) => entry.name).join(', ')}.
       </p>
       <FileDrop
         title="Drop the sealed files here."
         hint="Checked on this device first"
         onFiles={(added) => setFiles((current) => mergeFiles(current, added))}
       />
-      {files.length > 0 && <FileList files={files} onRemove={(file) => setFiles(files.filter((other) => other !== file))} />}
+      {files.length > 0 && (
+        <FileList files={files} onRemove={(file) => setFiles(files.filter((other) => other !== file))} />
+      )}
       {opening.problem && <Notice tone="fail" title={opening.problem} />}
       <div className="actions">
         <button
@@ -498,6 +609,7 @@ function OpenBid({ supplier, receipt }: { supplier: Supplier; receipt: BidReceip
           onClick={() =>
             void opening.run(async () => {
               await supplier.openBid(receipt, files);
+              setDone(true);
               await queries.invalidateQueries({ queryKey: ['invitation', supplier.token] });
             })
           }
@@ -544,10 +656,12 @@ function Guide({ detail, signingKey, accepted }: { detail: InvitationDetail; sig
             <dd>Tell it to the buyer by phone, so they know the bid is really yours.</dd>
           </div>
         )}
-        {detail.phase === 'closed' && (
+        {detail.phase === 'closed' && accepted && detail.seals.length > 0 && (
           <div>
             <dt>The round is closed</dt>
-            <dd>Your receipt now contains the audit key. It shows how many bids arrived and when, without their contents.</dd>
+            <dd>
+              Your receipt now contains the audit key. It shows how many bids arrived and when, without their contents.
+            </dd>
           </div>
         )}
       </dl>
@@ -568,7 +682,11 @@ function RoundCheck({ detail }: { detail: InvitationDetail }) {
       const saved = invitations.open(hash.slice(1));
       const round = await new Supplier(api, hash.slice(1), saved.ownSecret).open();
       const receipt = makeRoundReceipt(round.opening, detail.roundSeal.memo);
-      return verifyOnline(api, receipt, round.requirements.map((file) => file.entry));
+      return verifyOnline(
+        api,
+        receipt,
+        round.requirements.map((file) => file.entry),
+      );
     },
   });
   if (!detail.roundSeal.height) return null;

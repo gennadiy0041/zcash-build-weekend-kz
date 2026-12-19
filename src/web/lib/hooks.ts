@@ -67,13 +67,18 @@ export function messageOf(error: unknown): string {
   if (error instanceof Error && error.message) {
     const isExpected = ['ApiError', 'FileProblem'].includes(error.name);
     if (isExpected) return error.message;
-    if (error.name === 'QuotaExceededError') return 'This browser cannot store more data. Free some space and try again.';
+    if (error.name === 'QuotaExceededError')
+      return 'This browser cannot store more data. Free some space and try again.';
   }
   return 'Something went wrong in this browser. Reload the page and try again.';
 }
 
 /** Saves bytes as a file. The type is always generic, so a browser never runs what it contains. */
-export function saveFile(name: string, content: Uint8Array<ArrayBuffer> | string, type = 'application/octet-stream'): void {
+export function saveFile(
+  name: string,
+  content: Uint8Array<ArrayBuffer> | string,
+  type = 'application/octet-stream',
+): void {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const link = document.createElement('a');
   link.href = url;

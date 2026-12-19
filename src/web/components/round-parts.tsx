@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { duration } from '../../protocol/verify.ts';
 import { SETTLED_CONFIRMATIONS } from '../../protocol/records.ts';
 import type { OrderView, Phase, Product, SealView } from '../../shared/api.ts';
@@ -11,7 +11,11 @@ import { QrCode } from './qr-code.tsx';
 export function PhaseTag({ phase, sealed }: { phase: Phase; sealed: boolean }) {
   if (phase === 'closed') return <span className="tag">Closed</span>;
   if (phase === 'closing') return <span className="tag tag--wait">Closing</span>;
-  return sealed ? <span className="tag tag--pass">Open for bids</span> : <span className="tag tag--wait">Being sealed</span>;
+  return sealed ? (
+    <span className="tag tag--pass">Open for bids</span>
+  ) : (
+    <span className="tag tag--wait">Being sealed</span>
+  );
 }
 
 export function TimeLeft({ deadline, phase }: { deadline: number; phase: Phase }) {
@@ -30,11 +34,29 @@ const STEPS: { [P in SealView['progress']]: { text: string; done: boolean } } = 
   failed: { text: 'Not sent', done: false },
 };
 
+/** Shown when a page could not be refreshed, so nobody takes an old state for the current one. */
+export function Outdated({ problem }: { problem: string }) {
+  return (
+    <Notice tone="wait" title="This page is not up to date">
+      {problem} It shows what was known before, and is refreshed as soon as there is an answer.
+    </Notice>
+  );
+}
+
+/** Shown while missing records may only mean that the server has not read them yet. */
+export function StillReading() {
+  return (
+    <Notice tone="wait" title="This server is still reading the round from Zcash">
+      Records that are missing here can still appear. Nothing on this page is final until then.
+    </Notice>
+  );
+}
+
 /** Where a record is on its way to Zcash. */
-export function SealProgress({ seal, phase }: { seal: SealView; phase: Phase }) {
+export function SealProgress({ seal, phase, replaced = false }: { seal: SealView; phase: Phase; replaced?: boolean }) {
   if (seal.progress === 'failed' || (seal.payment && phase !== 'open')) {
     return (
-      <Notice tone="fail" title="This record is not on Zcash">
+      <Notice tone={replaced ? 'wait' : 'fail'} title="This record is not on Zcash">
         {seal.problem ?? 'It was not paid before the deadline. If you pay now, the record will be late.'}
       </Notice>
     );
@@ -55,8 +77,7 @@ export function SealProgress({ seal, phase }: { seal: SealView; phase: Phase }) 
         </strong>
         {seal.txid && (
           <a href={explorerLink(seal.txid)} target="_blank" rel="noreferrer">
-            <code>{shorten(seal.txid, 10, 6)}</code>
-            <span className="visually-hidden"> opens the block explorer</span>
+            <code>{shorten(seal.txid, 10, 6)}</code> on ZecBlock
           </a>
         )}
         <Source from={step.done ? 'zcash' : 'server'} />
@@ -78,8 +99,8 @@ export function PayRecord({ payment, problem }: { payment: NonNullable<SealView[
         )}
         <strong>Send the record from your own wallet</strong>
         <p>
-          Scan the code with a testnet wallet, or open the link. The memo is the signed record, so send it unchanged. The
-          amount is {coins(payment.zatoshis)}.
+          Scan the code with a testnet wallet, or open the link. The memo is the signed record, so send it unchanged.
+          The amount is {coins(payment.zatoshis)}.
         </p>
         <a className="button button--small" href={payment.uri}>
           Open in a wallet
@@ -94,21 +115,34 @@ export function PayRecord({ payment, problem }: { payment: NonNullable<SealView[
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const URGENCY: { [S in OrderView['status']]: number } = { paid: 0, partial: 1, waiting: 2, used: 3 };
 
-/** Orders of this workspace that still matter, newest first. After a reload nobody pays twice. */
-export function useOrders(product: Product): OrderView[] {
-  const { api, buyer } = useSession();
+/**
+ * Orders of this workspace that still matter: first those with money in them, then the newest. So
+ * nobody pays twice after a reload or a visit to another page.
+ */
+export function useOrders(product: Product) {
+  const { api, buyer, ensureBuyer } = useSession();
+  const queries = useQueryClient();
   const { data } = useQuery({
     queryKey: ['orders', buyer?.token],
     queryFn: () => api.orders(buyer!.token),
     enabled: buyer !== null,
-    staleTime: Infinity,
+    refetchOnMount: 'always',
   });
-  return (data ?? []).filter((order) => {
-    // An open order with money in it stays useful. Anything else is of interest for a day.
-    const open = order.status !== 'used' && order.received > 0;
-    return order.product === product && (open || Date.now() - order.createdAt < DAY_MS);
-  });
+  const orders = (data ?? [])
+    .filter((order) => {
+      // An open order with money in it stays useful. Anything else is of interest for a day.
+      const open = order.status !== 'used' && order.received > 0;
+      return order.product === product && (open || Date.now() - order.createdAt < DAY_MS);
+    })
+    .sort((a, b) => URGENCY[a.status] - URGENCY[b.status] || b.createdAt - a.createdAt);
+  const create = async (): Promise<void> => {
+    const { token } = ensureBuyer();
+    const order = await api.createOrder(token, product);
+    queries.setQueryData<OrderView[]>(['orders', token], (known = []) => [order, ...known]);
+  };
+  return { orders, create };
 }
 
 /** Watches one order until it is paid. */
@@ -139,8 +173,8 @@ export function PayOrder({ order }: { order: OrderView }) {
           {order.status === 'partial' && ' more'}
         </strong>
         <p>
-          List price {dollars(order.listCents)}. Testnet charges a tenth of it, at {dollars(Math.round(order.usdPerZec * 100))}{' '}
-          per ZEC. Testnet coins have no value.
+          List price {dollars(order.listCents)}. Testnet charges a tenth of it, at{' '}
+          {dollars(Math.round(order.usdPerZec * 100))} per ZEC. Testnet coins have no value.
         </p>
         <a className="button button--small" href={order.uri}>
           Open in a wallet

@@ -45,7 +45,6 @@ export function NewRoundPage() {
   const [files, setFiles] = useState<LocalFile[]>([]);
   const [deadlineText, setDeadlineText] = useState(() => toInput(Math.floor(Date.now() / 1000) + 7 * 24 * 60 * MINUTE));
   const [chosenMethod, setMethod] = useState<'relay' | 'wallet' | null>(null);
-  const [createdOrder, setCreatedOrder] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const sealing = useTask();
 
@@ -55,12 +54,12 @@ export function NewRoundPage() {
     enabled: buyer !== null,
   });
   const needsPayment = allowance.data?.freeRounds === 0;
-  const unused = useOrders('round').find((candidate) => candidate.status !== 'used');
-  const orderId = needsPayment ? (createdOrder ?? unused?.id ?? null) : null;
+  const { orders, create: createOrder } = useOrders('round');
+  const orderId = needsPayment ? (orders.find((candidate) => candidate.status !== 'used')?.id ?? null) : null;
   const order = useOrder(orderId);
   const paid = order.data?.status === 'paid';
 
-  const relayReady = ['ready', 'refilling'].includes(status.data?.relay.state ?? '');
+  const relayReady = status.data?.relay.available ?? false;
   const method = chosenMethod ?? (status.data && !relayReady ? 'wallet' : 'relay');
   const deadline = fromInput(deadlineText);
   const lead = deadline === null ? 0 : deadline - now;
@@ -69,7 +68,12 @@ export function NewRoundPage() {
     title: title.trim() ? null : 'Give the round a title.',
     name: name.trim() ? null : 'Enter the name suppliers will see.',
     files: filesProblem(files),
-    deadline: deadline === null ? 'Choose a date and a time.' : lead < 3 * MINUTE ? 'Choose a time at least 3 minutes from now.' : null,
+    deadline:
+      deadline === null
+        ? 'Choose a date and a time.'
+        : lead < 3 * MINUTE
+          ? 'Choose a time at least 3 minutes from now.'
+          : null,
   };
   const valid = Object.values(problems).every((problem) => problem === null);
   const chainReady = status.data?.chain.state === 'ready';
@@ -121,7 +125,11 @@ export function NewRoundPage() {
                 />
               )}
             </Field>
-            <Field label="Your organisation" hint="Suppliers see this name. Qalyp does not." problem={submitted ? problems.name : null}>
+            <Field
+              label="Your organisation"
+              hint="Suppliers see this name. Qalyp does not."
+              problem={submitted ? problems.name : null}
+            >
               {(ids) => (
                 <input
                   {...ids}
@@ -176,7 +184,9 @@ export function NewRoundPage() {
                   key={choice.label}
                   type="button"
                   className="button button--quiet button--small"
-                  onClick={() => setDeadlineText(toInput(Math.ceil((Date.now() / 1000 + choice.seconds) / MINUTE) * MINUTE))}
+                  onClick={() =>
+                    setDeadlineText(toInput(Math.ceil((Date.now() / 1000 + choice.seconds) / MINUTE) * MINUTE))
+                  }
                 >
                   In {choice.label}
                 </button>
@@ -201,13 +211,18 @@ export function NewRoundPage() {
                   ? 'We pay the network fee. The record is already signed by you, so we can send it but not change it.'
                   : 'Not available right now: the paying wallet of this server is empty or has reached its daily limit.'}
               </Option>
-              <Option name="method" title="I send it from my own wallet" checked={method === 'wallet'} onSelect={() => setMethod('wallet')}>
+              <Option
+                name="method"
+                title="I send it from my own wallet"
+                checked={method === 'wallet'}
+                onSelect={() => setMethod('wallet')}
+              >
                 You get a payment link and a QR code for any shielded testnet wallet. Nobody at Qalyp is involved.
               </Option>
             </fieldset>
           </section>
 
-          {needsPayment && <RoundPayment orderId={orderId} onOrder={setCreatedOrder} />}
+          {needsPayment && <RoundPayment orderId={orderId} onCreate={createOrder} />}
 
           {sealing.problem && <Notice tone="fail" title={sealing.problem} />}
           {submitted && !valid && <Notice tone="fail" title="Some fields above still need your attention." />}
@@ -217,7 +232,11 @@ export function NewRoundPage() {
             </Notice>
           )}
           <div className="actions">
-            <button type="submit" className="button" disabled={sealing.running || !chainReady || (needsPayment && !paid)}>
+            <button
+              type="submit"
+              className="button"
+              disabled={sealing.running || !chainReady || (needsPayment && !paid)}
+            >
               {sealing.running && <Spinner label="Sealing" />}
               {sealing.running ? 'Encrypting and sealing' : 'Seal the requirements'}
             </button>
@@ -248,8 +267,7 @@ function DeadlineHint({ deadline, lead }: { deadline: number; lead: number }) {
   );
 }
 
-function RoundPayment({ orderId, onOrder }: { orderId: string | null; onOrder: (id: string) => void }) {
-  const { api, ensureBuyer } = useSession();
+function RoundPayment({ orderId, onCreate }: { orderId: string | null; onCreate: () => Promise<void> }) {
   const { data: prices } = usePrices();
   const creating = useTask();
   const order = useOrder(orderId);
@@ -263,13 +281,14 @@ function RoundPayment({ orderId, onOrder }: { orderId: string | null; onOrder: (
         <>
           <p>
             Your first round was free. A round with up to 10 suppliers costs {dollars(price?.listCents ?? 4_900)}
-            {price && <>, on testnet {coins(price.zatoshis)}</>}. You pay in shielded ZEC, to an address made for this order.
+            {price && <>, on testnet {coins(price.zatoshis)}</>}. You pay in shielded ZEC, to an address made for this
+            order.
           </p>
           <button
             type="button"
             className="button button--quiet"
             disabled={creating.running}
-            onClick={() => void creating.run(async () => onOrder((await api.createOrder(ensureBuyer().token, 'round')).id))}
+            onClick={() => void creating.run(onCreate)}
           >
             {creating.running && <Spinner label="Creating the payment request" />}
             Create the payment request
@@ -298,8 +317,8 @@ function Departures() {
         <div>
           <dt>To the Qalyp server</dt>
           <dd>
-            Title, names, documents and the salt of the seal, all encrypted. Only this browser and your invitation links have
-            the key.
+            Title, names, documents and the salt of the seal, all encrypted. Only this browser and your invitation links
+            have the key.
           </dd>
           <dd>Readable for us are the deadline, file sizes, times and your network address.</dd>
           <dd>
@@ -309,7 +328,9 @@ function Departures() {
         {assistant && (
           <div>
             <dt>To Overpay and an AI provider</dt>
-            <dd>Nothing, unless you buy a review. Then only the text that you paste and approve.</dd>
+            <dd>
+              Nothing, unless you buy a review. Then only the text that you paste and approve, through our server.
+            </dd>
             <dd>
               <Source from="server">Readable for them</Source>
             </dd>

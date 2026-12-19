@@ -9,11 +9,10 @@ import './styles/pages.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app.tsx';
+import { theme } from './lib/storage.ts';
 import { SessionProvider } from './session.tsx';
 
-const stored = localStorage.getItem('qalyp.theme');
-const dark = stored ? stored === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
-document.documentElement.dataset['theme'] = dark ? 'dark' : 'light';
+document.documentElement.dataset['theme'] = theme.read();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import type { CheckStatus, Provenance, VerdictCode } from '../../protocol/verify.ts';
+import type { CheckStatus, Provenance, Report, VerdictCode } from '../../protocol/verify.ts';
+import { useTakeOverFocus } from '../lib/focus.ts';
 import { useCopy } from '../lib/hooks.ts';
 
 const SOURCES: { [P in Provenance]: { className: string; text: string } } = {
@@ -35,7 +36,14 @@ const DOT_GRID = 'M3 3h18.1M3 9h18.1M3 15h18.1M3 21h18.1';
 /** Status icons: the seal reduced to four by four. */
 export function Glyph({ name, className = '' }: { name: GlyphName; className?: string }) {
   const dots = (width: number) => (
-    <path fill="none" stroke="currentColor" strokeWidth={width} strokeLinecap="round" strokeDasharray="0 6" d={DOT_GRID} />
+    <path
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={width}
+      strokeLinecap="round"
+      strokeDasharray="0 6"
+      d={DOT_GRID}
+    />
   );
   return (
     <svg className={`glyph ${className}`} viewBox="0 0 24 24" aria-hidden="true">
@@ -81,17 +89,36 @@ export function Glyph({ name, className = '' }: { name: GlyphName; className?: s
 /** Glyph and colour of a verdict. */
 export const VERDICT_LOOK: { [V in VerdictCode]: { glyph: GlyphName; tone: 'pass' | 'fail' | 'wait' | 'muted' } } = {
   verified: { glyph: 'fits', tone: 'pass' },
+  'on-time': { glyph: 'fits', tone: 'pass' },
   changed: { glyph: 'changed', tone: 'fail' },
   late: { glyph: 'late', tone: 'fail' },
   superseded: { glyph: 'none', tone: 'muted' },
   conflict: { glyph: 'changed', tone: 'wait' },
   confirming: { glyph: 'waiting', tone: 'wait' },
   missing: { glyph: 'none', tone: 'fail' },
+  unproven: { glyph: 'none', tone: 'wait' },
   'wrong-key': { glyph: 'changed', tone: 'fail' },
   'unsealed-terms': { glyph: 'none', tone: 'fail' },
   incomplete: { glyph: 'waiting', tone: 'muted' },
   'receipt-altered': { glyph: 'changed', tone: 'fail' },
 };
+
+/** The heading of a section that appears in place of the button that opened it. */
+export function NextHeading({ children }: { children: ReactNode }) {
+  const heading = useTakeOverFocus<HTMLHeadingElement>();
+  return (
+    <h2 ref={heading} tabIndex={-1}>
+      {children}
+    </h2>
+  );
+}
+
+/** Says a result to people who cannot see it appear: the verdict and one sentence, not the whole page. */
+export const Announcement = ({ report }: { report: Report | null | undefined }) => (
+  <p role="status" className="visually-hidden">
+    {report && `${report.verdict.title}. ${report.verdict.summary}`}
+  </p>
+);
 
 export function Logo() {
   return (
@@ -117,7 +144,12 @@ export function Notice({
   title?: string;
   children?: ReactNode;
 }) {
-  const status: { [T in typeof tone]: CheckStatus | null } = { plain: null, fail: 'fail', wait: 'unknown', pass: 'pass' };
+  const status: { [T in typeof tone]: CheckStatus | null } = {
+    plain: null,
+    fail: 'fail',
+    wait: 'unknown',
+    pass: 'pass',
+  };
   const mark = status[tone];
   return (
     <div className={`notice ${tone === 'plain' ? '' : `notice--${tone}`}`} role={tone === 'fail' ? 'alert' : undefined}>
@@ -146,7 +178,15 @@ export function CopyField({ value, label }: { value: string; label: string }) {
   );
 }
 
-export function CopyButton({ value, children, className = 'button button--quiet button--small' }: { value: string; children: ReactNode; className?: string }) {
+export function CopyButton({
+  value,
+  children,
+  className = 'button button--quiet button--small',
+}: {
+  value: string;
+  children: ReactNode;
+  className?: string;
+}) {
   const [copied, copy] = useCopy();
   return (
     <button type="button" className={className} onClick={() => copy(value)}>

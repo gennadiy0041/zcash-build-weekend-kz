@@ -27,7 +27,11 @@ export function ReportView({ report }: { report: Report }) {
             <p>{verdict.summary}</p>
           </header>
           {seals.recorded && (
-            <SealPair recorded={seals.recorded} recomputed={seals.recomputed} inChain={report.evidence.height !== null} />
+            <SealPair
+              recorded={seals.recorded}
+              recomputed={seals.recomputed}
+              inChain={report.evidence.height !== null}
+            />
           )}
         </div>
         <div>
@@ -58,7 +62,15 @@ export function ReportView({ report }: { report: Report }) {
   );
 }
 
-function SealPair({ recorded, recomputed, inChain }: { recorded: string; recomputed: string | null; inChain: boolean }) {
+function SealPair({
+  recorded,
+  recomputed,
+  inChain,
+}: {
+  recorded: string;
+  recomputed: string | null;
+  inChain: boolean;
+}) {
   const different = recomputed ? countDifferences(recorded, recomputed) : null;
   const same = different === 0;
   const name = inChain ? 'Recorded seal' : 'Seal in the receipt';
@@ -71,7 +83,10 @@ function SealPair({ recorded, recomputed, inChain }: { recorded: string; recompu
           <Source from={inChain ? 'zcash' : 'receipt'} />
         </figcaption>
       </figure>
-      <div className={`seal-pair__sign ${different === null ? 'is-muted' : same ? 'is-pass' : 'is-fail'}`} aria-hidden="true">
+      <div
+        className={`seal-pair__sign ${different === null ? 'is-muted' : same ? 'is-pass' : 'is-fail'}`}
+        aria-hidden="true"
+      >
         {different === null ? '?' : same ? '=' : '≠'}
       </div>
       <figure>
@@ -101,7 +116,12 @@ function CheckRow({ check }: { check: Check }) {
       <div>
         <p>{check.summary}</p>
         {check.facts.length > 0 && (
-          <button type="button" className="link-button checks__more" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <button
+            type="button"
+            className="link-button checks__more"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
             {open ? 'Hide details' : 'Details'}
             <span className="visually-hidden"> of {check.title}</span>
           </button>
@@ -126,8 +146,7 @@ function FactRow({ fact }: { fact: Fact }) {
       <dd className={fact.state === 'differ' ? 'is-fail' : undefined}>
         {fact.kind === 'txid' ? (
           <a href={explorerLink(fact.value)} target="_blank" rel="noreferrer">
-            <code>{shorten(fact.value, 12, 8)}</code>
-            <span className="visually-hidden"> opens the block explorer</span>
+            <code>{shorten(fact.value, 12, 8)}</code> on ZecBlock
           </a>
         ) : fact.kind === 'hash' ? (
           <code className="breakable">{fact.value}</code>
@@ -158,25 +177,29 @@ function History({ report }: { report: Report }) {
       <table>
         <thead>
           <tr>
+            <th scope="col">Version</th>
+            <th scope="col">Status</th>
             <th scope="col">Block</th>
             <th scope="col">Block time, UTC</th>
-            <th scope="col">Transaction</th>
-            <th scope="col">Status</th>
+            <th scope="col">Transaction on ZecBlock</th>
           </tr>
         </thead>
         <tbody>
           {report.subject.history.map((entry) => (
             <tr key={entry.txid} aria-current={entry.current || undefined}>
+              <td>{entry.version}</td>
+              <td>
+                {STANDING[entry.standing]}
+                {entry.current && ', this one'}
+              </td>
               <td>{entry.height?.toLocaleString('en-US') ?? 'Waiting'}</td>
-              <td>{entry.blockTime ? new Date(entry.blockTime * 1000).toISOString().slice(0, 19).replace('T', ' ') : ''}</td>
+              <td>
+                {entry.blockTime ? new Date(entry.blockTime * 1000).toISOString().slice(0, 19).replace('T', ' ') : ''}
+              </td>
               <td>
                 <a href={explorerLink(entry.txid)} target="_blank" rel="noreferrer">
                   <code>{shorten(entry.txid, 8, 4)}</code>
                 </a>
-              </td>
-              <td>
-                {STANDING[entry.standing]}
-                {entry.current && ', this one'}
               </td>
             </tr>
           ))}
@@ -199,18 +222,26 @@ function ReportActions({ report }: { report: Report }) {
         onClick={() =>
           void pdf.run(async () => {
             const { reportPdf } = await import('../lib/report-pdf.ts');
-            saveFile(`${name}.pdf`, await reportPdf([report]));
+            saveFile(`${name}.pdf`, await reportPdf([{ report }]));
           })
         }
       >
         {pdf.running && <Spinner label="Creating the PDF" />}
         Download report
       </button>
-      <button type="button" className="button button--quiet" onClick={() => saveFile(`${name}.json`, JSON.stringify(report, null, 2))}>
+      <button
+        type="button"
+        className="button button--quiet"
+        onClick={() => saveFile(`${name}.json`, JSON.stringify(report, null, 2))}
+      >
         Download data (JSON)
       </button>
       {report.evidence.height !== null && report.evidence.blockTime !== null && report.evidence.txid && (
-        <SecondSource height={report.evidence.height} blockTime={report.evidence.blockTime} txid={report.evidence.txid} />
+        <SecondSource
+          height={report.evidence.height}
+          blockTime={report.evidence.blockTime}
+          txid={report.evidence.txid}
+        />
       )}
       {pdf.problem && (
         <p className="field__problem" role="alert">

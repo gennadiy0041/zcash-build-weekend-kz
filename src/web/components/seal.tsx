@@ -38,7 +38,12 @@ export function Seal({
   const dots = useMemo(() => dotsOf(value, recorded), [value, recorded]);
   return (
     <div className={`seal ${tone === 'ink' ? '' : `seal--${tone}`}`}>
-      <svg viewBox="0 0 160 160" role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      <svg
+        viewBox="0 0 160 160"
+        role={label ? 'img' : undefined}
+        aria-label={label}
+        aria-hidden={label ? undefined : true}
+      >
         <g fill="none" strokeLinecap="round">
           <path className="off" d={circles(dots, 'off')} strokeWidth="1.5" />
           <path className="on" d={circles(dots, 'on')} strokeWidth="7" />
@@ -67,9 +72,15 @@ export function SealField({ value, recorded }: { value: string; recorded: string
       }
     >
       {rows.map((row, line) => [
-        ...dots.slice(line * DOTS_PER_ROW, (line + 1) * DOTS_PER_ROW).map((dot, column) => (
-          <i key={`${line}-${column}`} className={dot} ref={(cell) => cell?.style.setProperty('--d', String(line + column))} />
-        )),
+        ...dots
+          .slice(line * DOTS_PER_ROW, (line + 1) * DOTS_PER_ROW)
+          .map((dot, column) => (
+            <i
+              key={`${line}-${column}`}
+              className={dot}
+              ref={(cell) => cell?.style.setProperty('--d', String(line + column))}
+            />
+          )),
         <code key={line} aria-hidden="true">
           {[...row].map((digit, position) =>
             digit === recordedRows[line]![position] ? digit : <b key={position}>{digit}</b>,

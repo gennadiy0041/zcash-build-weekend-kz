@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { createContext, use, useCallback, useMemo, useState } from 'react';
+import { createContext, use, useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Api, ApiError } from '../client/api.ts';
 import { Buyer } from '../client/buyer.ts';
@@ -13,6 +13,9 @@ const queries = new QueryClient({
       // A refusal does not change by asking again. Only a lost connection does.
       retry: (count, error) => count < 2 && error instanceof ApiError && (error.status === 0 || error.status >= 500),
       staleTime: 2_000,
+      // Without a network the requests fail and say so. By default they would wait in silence.
+      networkMode: 'always',
+      refetchOnReconnect: true,
     },
   },
 });
@@ -47,6 +50,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     queries.clear();
     setBuyer(makeBuyer(secret));
   }, []);
+  // Another tab can load a key file. This one must not go on with a key that is no longer stored.
+  useEffect(
+    () =>
+      workspace.follow(() => {
+        const secret = workspace.secret();
+        queries.clear();
+        setBuyer(secret ? makeBuyer(secret) : null);
+      }),
+    [],
+  );
   const session = useMemo(() => ({ api, buyer, ensureBuyer, switchBuyer }), [buyer, ensureBuyer, switchBuyer]);
   return (
     <QueryClientProvider client={queries}>

@@ -1030,6 +1030,10 @@
   }
 }
 
+.report__verdict {
+  scroll-margin: 84px 0 24px;
+}
+
 .report__history {
   margin-top: 28px;
   overflow-x: auto;
@@ -1164,6 +1168,12 @@
   overflow-wrap: anywhere;
 }
 
+.receipt-card dd small {
+  display: block;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
 .placeholder h2 {
   font-size: 24px;
   line-height: 30px;
@@ -1269,6 +1279,7 @@
 .papers img {
   display: block;
   width: 100%;
+  height: auto;
   padding: 6px 10px;
   border: 1px solid var(--rule-2);
   background: #fff;
@@ -2318,11 +2329,15 @@
   line-height: 23px;
 }
 
+.exports code {
+  white-space: nowrap;
+}
+
 .exports :is(.file-list, .notice) {
   width: 100%;
 }
 
-@media (max-width: 1279px) {
+@media (max-width: 1339px) {
   .desk--open {
     display: block;
   }

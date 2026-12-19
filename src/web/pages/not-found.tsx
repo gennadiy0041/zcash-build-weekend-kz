@@ -7,7 +7,10 @@ export function NotFoundPage() {
     <div className="page">
       <header className="page__head">
         <h1>This page does not exist</h1>
-        <p>The link may be incomplete. Invitation links are long: copy the whole link, including the part after the # sign.</p>
+        <p>
+          The link may be incomplete. Invitation links are long: copy the whole link, including the part after the #
+          sign.
+        </p>
       </header>
       <div className="actions">
         <Link className="button" to="/">

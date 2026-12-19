@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { Api } from '../../client/api.ts';
 import { readFile } from '../../client/files.ts';
@@ -11,7 +11,7 @@ import type { Receipt } from '../../protocol/receipt.ts';
 import { readInbox, termsOf } from '../../protocol/records.ts';
 import type { Inbox } from '../../protocol/records.ts';
 import type { DemoRound } from '../../shared/api.ts';
-import { CopyField, Notice, Source, Spinner } from '../components/basics.tsx';
+import { Announcement, CopyField, Notice, Source, Spinner } from '../components/basics.tsx';
 import { FileDrop } from '../components/forms.tsx';
 import { marksOf, outcomeOfRecords, recordOf, Register } from '../components/register.tsx';
 import type { RegisterRow } from '../components/register.tsx';
@@ -57,8 +57,13 @@ function Demonstration({ demo }: { demo: DemoRound }) {
           <h1>Try to change the deal</h1>
           <p>
             This round is real. Its records were sent to Zcash testnet on{' '}
-            {new Date(manifest.deadline * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}, and
-            the deadline has passed. Only the organisations are invented. Pick a trick and see what the record says.
+            {new Date(manifest.deadline * 1000).toLocaleDateString('en-GB', {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+            })}
+            , and the deadline has passed. Only the organisations are invented. Pick a trick and see what the record
+            says.
           </p>
         </header>
         <Trial demo={demo} inbox={inbox} />
@@ -88,7 +93,9 @@ function tricksOf(demo: DemoRound, inbox: Inbox): Trick[] {
   const bids = suppliers.flatMap((supplier) => supplier.bids);
   const standing = (wanted: string) =>
     bids.find(({ receipt }) =>
-      inbox.bids.get(receipt.opening.manifest.supplier.signingKey)?.some((bid) => bid.memo === receipt.memo && bid.standing === wanted),
+      inbox.bids
+        .get(receipt.opening.manifest.supplier.signingKey)
+        ?.some((bid) => bid.memo === receipt.memo && bid.standing === wanted),
     );
   const quote = bids[0]!;
   const late = standing('late');
@@ -166,7 +173,12 @@ async function loadSample(path: string): Promise<LocalFile> {
 /** Signs a bid with a new key and does not send it. The seal and the signature are valid. */
 function inventReceipt(api: Api, demo: DemoRound, files: LocalFile[]): Receipt {
   const nobody = new Supplier(api, newSecret(), newSecret());
-  return nobody.prepareBid({ name: 'A company that never sealed a bid', files, round: demo.round.receipt.opening });
+  return nobody.prepareBid({
+    name: 'A company that never sealed a bid',
+    files,
+    round: demo.round.receipt.opening,
+    version: 1,
+  });
 }
 
 function Trial({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
@@ -176,10 +188,10 @@ function Trial({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
   const [own, setOwn] = useState<LocalFile[]>([]);
   const trick = tricks.find(({ id }) => id === chosen) ?? tricks[0]!;
   const result = useRef<HTMLDivElement>(null);
+  const moved = useRef(false);
   const choose = (id: string) => {
+    moved.current = true;
     setChosen(id);
-    // On a narrow screen the result is below the list, where nobody would see it change.
-    if (result.current && result.current.getBoundingClientRect().top > window.innerHeight - 160) result.current.scrollIntoView();
   };
 
   const { data, error } = useQuery({
@@ -189,9 +201,21 @@ function Trial({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
     queryFn: async () => {
       const files = trick.files ? await Promise.all(trick.files.map(loadSample)) : own;
       const receipt = trick.id === 'invented' ? inventReceipt(api, demo, files) : trick.receipt;
-      return { files, report: await verifyOnline(api, receipt, files.map((file) => file.entry)) };
+      return {
+        files,
+        report: await verifyOnline(
+          api,
+          receipt,
+          files.map((file) => file.entry),
+        ),
+      };
     },
   });
+
+  // The verdict is what changes, so it must be on the screen after a choice, on small ones too.
+  useEffect(() => {
+    if (data && moved.current) result.current?.querySelector('.report__verdict')?.scrollIntoView({ block: 'nearest' });
+  }, [data]);
 
   return (
     <div className="trial">
@@ -205,12 +229,14 @@ function Trial({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
           </label>
         ))}
       </fieldset>
-      <div ref={result} className="trial__result" aria-live="polite" aria-busy={!data && !error}>
+      <div ref={result} className="trial__result" aria-busy={!data && !error}>
+        <Announcement report={data?.report} />
         {trick.files === null && (
           <FileDrop title="Drop a file here." hint="It stays on this device" multiple={false} onFiles={setOwn} />
         )}
-        {data && <Copies trick={trick} files={data.files} />}
+        {trick.wording && <Papers wording={trick.wording} />}
         {data && <ReportView key={trick.id} report={data.report} />}
+        {data && <Copies trick={trick} files={data.files} />}
         {error && <Notice tone="fail" title={messageOf(error)} />}
         {!data && !error && trick.files !== null && (
           <p className="loading">
@@ -230,7 +256,6 @@ function Copies({ trick, files }: { trick: Trick; files: LocalFile[] }) {
   const path = trick.files?.[0];
   return (
     <>
-      {wording && <Papers wording={wording} />}
       <table className="copies">
         <thead>
           <tr>
@@ -242,7 +267,7 @@ function Copies({ trick, files }: { trick: Trick; files: LocalFile[] }) {
         </thead>
         <tbody>
           <tr>
-            <th scope="row">Sealed</th>
+            <th scope="row">{trick.id === 'invented' ? 'In the receipt' : 'Sealed'}</th>
             <td>{sealed.name}</td>
             <td>{fileSize(sealed.size)}</td>
             {wording && <td className="mono">{wording.sealed}</td>}
@@ -266,6 +291,11 @@ function Copies({ trick, files }: { trick: Trick; files: LocalFile[] }) {
   );
 }
 
+const PEOPLE = { from: 'receipt', text: 'From the published files', short: 'Published files' } as const;
+
+/** The place is reserved before the pictures arrive, so the verdict below does not jump. */
+const PREVIEW_SIZE = { proposal: { width: 1360, height: 148 }, requirements: { width: 1300, height: 168 } } as const;
+
 /** The decisive line of both documents, cut out of the PDF files. */
 function Papers({ wording }: { wording: NonNullable<Trick['wording']> }) {
   const { label, sealed, here, document } = wording;
@@ -278,7 +308,11 @@ function Papers({ wording }: { wording: NonNullable<Trick['wording']> }) {
       {papers.map(({ title, text, version }) => (
         <figure key={version}>
           <figcaption>{title}</figcaption>
-          <img src={`/samples/documents/previews/${document}-${version}.png`} alt={`${label} in the PDF file: ${text}`} />
+          <img
+            src={`/samples/documents/previews/${document}-${version}.png`}
+            {...PREVIEW_SIZE[document]}
+            alt={`${label} in the PDF file: ${text}`}
+          />
         </figure>
       ))}
     </div>
@@ -324,7 +358,7 @@ function Everybody({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
       };
     }),
   ];
-  const { auditKey } = demo.round.receipt;
+  const { auditKey, opening } = demo.round.receipt;
   return (
     <section>
       <div className="section-head">
@@ -335,22 +369,22 @@ function Everybody({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
         </p>
       </div>
       <div className="desk">
-        <Register rows={rows} deadline={manifest.deadline} />
+        <Register people={PEOPLE} rows={rows} deadline={manifest.deadline} />
       </div>
       <div className="audit">
         <div>
           <h3>Read with one key that can only read</h3>
           <p>
-            The audit key opens the {plural(demo.evidence.memos.length, 'record')} of this round, nothing of any other round,
-            and it cannot spend. After closing, every invited supplier receives it. Here it is public, so you can import it
-            into a testnet wallet and look.
+            The audit key opens the {plural(demo.evidence.memos.length, 'record')} of this round, nothing of any other
+            round, and it cannot spend. After closing, every invited supplier receives it. Here it is public, so you can
+            import it into a testnet wallet and look.
           </p>
         </div>
         <div>
-          {auditKey && <CopyField value={auditKey.viewingKey} label="audit key" />}
+          {auditKey && <CopyField value={auditKey} label="audit key" />}
           <Source from="zcash">
             {demo.evidence.source === 'live'
-              ? `Read from Zcash at ${localTime(Date.parse(demo.evidence.observedAt) / 1000)}, blocks ${integer(auditKey?.fromHeight ?? 0)} to ${integer(demo.evidence.tipHeight)}`
+              ? `Read from Zcash at ${localTime(Date.parse(demo.evidence.observedAt) / 1000)}, blocks ${integer(opening.manifest.fromHeight)} to ${integer(demo.evidence.tipHeight)}`
               : 'Saved evidence. The server is reading Zcash right now.'}
           </Source>
         </div>
@@ -377,14 +411,17 @@ function Yourself({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
       <div className="section-head">
         <h2>Do not take our word for it</h2>
         <p>
-          The check is open source and repeatable. It needs the receipt, the file and any Zcash testnet light wallet server.
-          The deadline was {localTime(deadline)} {zoneOf(deadline)}.
+          The check is open source and repeatable. It needs the receipt, the file and any Zcash testnet light wallet
+          server. The deadline was {localTime(deadline)} {zoneOf(deadline)}.
         </p>
       </div>
       <div className="yourself">
         <div>
           <h3>In this browser</h3>
-          <p>Download a receipt and both quotes, then drop them on the verification page.</p>
+          <p>
+            Download the receipt and a quote, and drop both on the verification page. Then replace the quote with the
+            other one.
+          </p>
           <ul>
             {downloads.map(({ path, label }) => (
               <li key={path}>
@@ -400,7 +437,10 @@ function Yourself({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
         </div>
         <div>
           <h3>On your own computer</h3>
-          <p>The command line verifier reads Zcash itself. No Qalyp server takes part, and it works without our database.</p>
+          <p>
+            The command line verifier reads Zcash itself, without a Qalyp server. Run this in a clone of the repository,
+            after <code>npm install</code>.
+          </p>
           <CopyField
             value="npm run verify -- demo/round/quote-receipt.json demo/documents/modified/proposal.pdf"
             label="command"
@@ -409,8 +449,8 @@ function Yourself({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
         <div>
           <h3>In a block explorer</h3>
           <p>
-            An outsider sees one shielded payment: no sender, no receiver, no amount, no memo. Nothing tells them that a bid was
-            made.
+            An outsider sees one shielded payment: no sender, no receiver, no amount, no memo. Nothing tells them that a
+            bid was made.
           </p>
           {record && (
             <a className="button button--quiet" href={explorerLink(record.txid)} target="_blank" rel="noreferrer">

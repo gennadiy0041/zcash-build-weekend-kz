@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { ApiError } from '../../client/api.ts';
 import type { LocalFile } from '../../client/files.ts';
 import { fromUtf8 } from '../../protocol/bytes.ts';
 import type { Review, ReviewFinding, ReviewResponse } from '../../shared/api.ts';
+import { useTakeOverFocus } from '../lib/focus.ts';
 import { coins, dollars, plural } from '../lib/format.ts';
 import { useTask } from '../lib/hooks.ts';
 import { usePrices, useSession, useStatus } from '../session.tsx';
@@ -21,7 +23,7 @@ export function RequirementsReview({ files }: { files: readonly LocalFile[] }) {
   const status = useStatus();
   const [opened, setOpened] = useState(false);
   // A paid review is never hidden behind a button, also not after a reload.
-  const paid = useOrders('review').some((order) => order.status !== 'waiting');
+  const paid = useOrders('review').orders.some((order) => order.status !== 'waiting');
   const open = opened || paid;
   const assistant = status.data?.assistant;
   return (
@@ -30,8 +32,8 @@ export function RequirementsReview({ files }: { files: readonly LocalFile[] }) {
         <div>
           <h2>Review before sealing</h2>
           <p>
-            Optional. An AI model looks for unclear and missing terms, and drafts an evaluation checklist. After sealing it is
-            too late to fix them.
+            Optional. An AI model looks for unclear and missing terms, and drafts an evaluation checklist. After sealing
+            it is too late to fix them.
           </p>
         </div>
         {!open && assistant?.available && (
@@ -54,12 +56,14 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
   const { data: prices } = usePrices();
   const [text, setText] = useState('');
   const [approved, setApproved] = useState(false);
-  const [createdOrder, setCreatedOrder] = useState<string | null>(null);
+  /** A text file in an old encoding. */
+  const [unreadable, setUnreadable] = useState<string | null>(null);
   /** Results that the person has put aside to review another text. */
   const [aside, setAside] = useState<string[]>([]);
-  const known = useOrders('review').find((candidate) => !aside.includes(candidate.id));
-  const orderId = createdOrder ?? known?.id ?? null;
+  const { orders, create } = useOrders('review');
+  const orderId = orders.find((candidate) => !aside.includes(candidate.id))?.id ?? null;
   const order = useOrder(orderId);
+  const field = useTakeOverFocus<HTMLTextAreaElement>();
   const ordering = useTask();
   const starting = useTask();
   const review = useQuery({
@@ -70,12 +74,9 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
     refetchInterval: (query) => (query.state.data?.status === 'running' ? 2_500 : false),
   });
 
-  const putAside = () => {
-    setAside((all) => [...all, orderId!]);
-    setCreatedOrder(null);
-  };
+  const putAside = () => setAside((all) => [...all, orderId!]);
   const state = review.data?.status;
-  const forgotten = order.data?.status === 'used' && review.isError;
+  const forgotten = order.data?.status === 'used' && review.error instanceof ApiError && review.error.status === 404;
   const { refetch } = order;
   useEffect(() => {
     // A failed review gives its payment back, so the order can be used again.
@@ -118,14 +119,21 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
         label="Text to review"
         hint={
           <>
-            Paste only text that you would publish. It goes to Overpay and the model provider ({model}). Leave out names of
-            people and anything confidential. The answer can quote your text, and our server keeps it for one day.
+            Paste only text that you would publish. It goes to Overpay and the model provider ({model}). Leave out names
+            of people and anything confidential. The answer can quote your text, and our server keeps it for one day.
           </>
         }
         problem={problem}
       >
         {(ids) => (
-          <textarea {...ids} className="input" value={text} disabled={running} onChange={(event) => setText(event.target.value)} />
+          <textarea
+            ref={field}
+            {...ids}
+            className="input"
+            value={text}
+            disabled={running}
+            onChange={(event) => setText(event.target.value)}
+          />
         )}
       </Field>
       <div className="review__tools">
@@ -141,8 +149,9 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
             onClick={() => {
               try {
                 setText(fromUtf8(file.bytes));
+                setUnreadable(null);
               } catch {
-                // The button is offered for text files only, so there is nothing useful to load.
+                setUnreadable(file.entry.name);
               }
             }}
           >
@@ -150,8 +159,14 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
           </button>
         ))}
       </div>
+      {unreadable && <Notice tone="wait" title={`${unreadable} is not saved as UTF-8. Open it and paste the text.`} />}
       <label className="check">
-        <input type="checkbox" checked={approved} disabled={running} onChange={(event) => setApproved(event.target.checked)} />
+        <input
+          type="checkbox"
+          checked={approved}
+          disabled={running}
+          onChange={(event) => setApproved(event.target.checked)}
+        />
         This text may be shared with the AI provider.
       </label>
 
@@ -161,9 +176,7 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
             type="button"
             className="button button--quiet"
             disabled={!ready || ordering.running}
-            onClick={() =>
-              void ordering.run(async () => setCreatedOrder((await api.createOrder(ensureBuyer().token, 'review')).id))
-            }
+            onClick={() => void ordering.run(create)}
           >
             {ordering.running && <Spinner label="Creating the payment request" />}
             Pay {dollars(price?.listCents ?? 200)}
@@ -187,14 +200,20 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
         </p>
       )}
       {state === 'failed' && <Notice tone="fail" title={review.data?.problem ?? 'The review failed.'} />}
-      {[ordering.problem, starting.problem].filter((message) => message !== null).map((message) => (
-        <Notice key={message} tone="fail" title={message} />
-      ))}
+      {[ordering.problem, starting.problem]
+        .filter((message) => message !== null)
+        .map((message) => (
+          <Notice key={message} tone="fail" title={message} />
+        ))}
     </div>
   );
 }
 
-const SEVERITY: { [S in ReviewFinding['severity']]: string } = { high: 'tag tag--fail', medium: 'tag tag--wait', low: 'tag' };
+const SEVERITY: { [S in ReviewFinding['severity']]: string } = {
+  high: 'tag tag--fail',
+  medium: 'tag tag--wait',
+  low: 'tag',
+};
 const KIND: { [K in ReviewFinding['kind']]: string } = { ambiguity: 'Unclear', missing: 'Missing', risk: 'Risk' };
 
 function Result({ response, review }: { response: ReviewResponse; review: Review }) {
@@ -257,8 +276,8 @@ function Result({ response, review }: { response: ReviewResponse; review: Review
       )}
       <p className="review__cost">
         <Source from="server">
-          {response.model ?? 'AI model'} through Overpay. The list price of this review is {dollars(response.listCents)}.
-          {response.costCents > 0 && ` The AI cost us ${dollars(response.costCents)}.`}
+          {response.model ?? 'AI model'} through Overpay. The list price of this review is {dollars(response.listCents)}
+          .{response.costCents > 0 && ` The AI cost us ${dollars(response.costCents)}.`}
         </Source>
       </p>
       <p className="fine">
