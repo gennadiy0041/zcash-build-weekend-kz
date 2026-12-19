@@ -1,4 +1,4 @@
-import { toBase64url, utf8 } from './bytes.ts';
+import { fromBase64url, fromUtf8, toBase64url, utf8 } from './bytes.ts';
 import { MEMO_CAPACITY } from './memo.ts';
 
 /** Smallest units per coin. */
@@ -12,11 +12,32 @@ export function formatAmount(zatoshis: bigint): string {
   return fraction ? `${whole}.${fraction}` : whole;
 }
 
+export type PaymentRequest = { address: string; amount: bigint; memo?: string };
+
+/** Reads a payment request with one payment, as `paymentUri` writes it. */
+export function parsePaymentUri(uri: string): PaymentRequest {
+  const match = /^zcash:([a-z0-9]+)\?(.+)$/.exec(uri);
+  if (!match) throw new Error('This is not a Zcash payment link');
+  const fields = new URLSearchParams(match[2]);
+  for (const key of fields.keys()) {
+    if (!['amount', 'memo', 'label', 'message'].includes(key))
+      throw new Error(`This link uses "${key}", which is not supported`);
+  }
+  const amount = /^(\d{1,8})(?:\.(\d{1,8}))?$/.exec(fields.get('amount') ?? '');
+  if (!amount) throw new Error('The link has no valid amount');
+  const memo = fields.get('memo');
+  return {
+    address: match[1]!,
+    amount: BigInt(amount[1]!) * ZATOSHIS + BigInt((amount[2] ?? '').padEnd(8, '0')),
+    ...(memo === null ? {} : { memo: fromUtf8(fromBase64url(memo)) }),
+  };
+}
+
 /**
  * ZIP 321 payment request with one shielded payment. Wallets open it as a link or a QR code
  * and show the address, the amount and the memo before anything is paid.
  */
-export function paymentUri(payment: { address: string; amount: bigint; memo?: string; label?: string; message?: string }): string {
+export function paymentUri(payment: PaymentRequest & { label?: string; message?: string }): string {
   if (!/^[a-z0-9]+$/.test(payment.address)) throw new Error('Unexpected characters in the address');
   const parameters = [`amount=${formatAmount(payment.amount)}`];
   if (payment.memo !== undefined) {

@@ -49,7 +49,17 @@ export function invitationKeys(secret: string) {
  * A supplier's own key is made in the supplier's browser and never derived from the invitation,
  * so the buyer who wrote the invitation cannot sign a bid in the supplier's name.
  */
-export const supplierKeys = (secret: string) => ({ signing: signingKey(secret) });
+export const supplierKeys = (secret: string) => ({
+  signing: signingKey(secret),
+  /** Opens the page of an accepted invitation. The buyer knows the link, but not this token. */
+  ownerToken: toBase64url(derive(secret, 'supplier-access')),
+});
+
+/**
+ * Lets whoever holds the receipt deliver the files of this bid after closing, from any browser. It
+ * is derived from the salt, which the buyer does not know before the proposal is open.
+ */
+export const openingToken = (salt: string): string => toBase64url(derive(salt, 'open-bid'));
 
 /** Short form of a public key for comparison over a phone call or a video meeting. */
 export function fingerprint(publicKey: string): string {

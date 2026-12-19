@@ -5,13 +5,15 @@ import { DEADLINE, evidence, makeBid, makeRound, onChain, REQUIREMENTS_CHANGED }
 const round = await makeRound();
 const reference = termsOf(round.opening);
 const first = await makeBid(round, { salt: 20 });
-const second = await makeBid(round, { salt: 21 });
+const second = await makeBid(round, { salt: 21, version: 2 });
 const key = first.signing.publicKey;
 const standings = (memos: Parameters<typeof evidence>[0]) =>
-  readInbox(evidence(memos), reference).bids.get(key)?.map((bid) => [bid.memo === first.memo ? 'first' : 'second', bid.standing]);
+  readInbox(evidence(memos), reference)
+    .bids.get(key)
+    ?.map((bid) => [bid.memo === first.memo ? 'first' : 'second', bid.standing]);
 
 describe('round inbox', () => {
-  it('counts the latest bid before the deadline and marks the earlier one as superseded', () => {
+  it('counts the newest version before the deadline and marks the earlier one as superseded', () => {
     expect(
       standings([
         onChain(second.memo, { height: 20, blockTime: DEADLINE - 10 }),
@@ -20,6 +22,30 @@ describe('round inbox', () => {
     ).toEqual([
       ['first', 'superseded'],
       ['second', 'effective'],
+    ]);
+  });
+
+  it('lets the signed version decide, not the order in which the records arrive', () => {
+    expect(
+      standings([
+        onChain(second.memo, { height: 10, transactionIndex: 3 }),
+        onChain(first.memo, { height: 10, transactionIndex: 7 }),
+      ]),
+    ).toEqual([
+      ['second', 'effective'],
+      ['first', 'superseded'],
+    ]);
+  });
+
+  it('keeps the first of two records with the same version', async () => {
+    const again = await makeBid(round, { salt: 22 });
+    const records = readInbox(
+      evidence([onChain(first.memo, { height: 10 }), onChain(again.memo, { height: 20 })]),
+      reference,
+    ).bids.get(key)!;
+    expect(records.map((bid) => [bid.memo === first.memo, bid.standing])).toEqual([
+      [true, 'effective'],
+      [false, 'superseded'],
     ]);
   });
 
@@ -37,18 +63,6 @@ describe('round inbox', () => {
 
   it('accepts a block time equal to the deadline', () => {
     expect(standings([onChain(first.memo, { blockTime: DEADLINE })])).toEqual([['first', 'effective']]);
-  });
-
-  it('orders two bids in the same block by their position', () => {
-    expect(
-      standings([
-        onChain(first.memo, { height: 10, transactionIndex: 7 }),
-        onChain(second.memo, { height: 10, transactionIndex: 3 }),
-      ]),
-    ).toEqual([
-      ['second', 'superseded'],
-      ['first', 'effective'],
-    ]);
   });
 
   it('ignores a replay of an old record, so nobody can bring a replaced bid back', () => {

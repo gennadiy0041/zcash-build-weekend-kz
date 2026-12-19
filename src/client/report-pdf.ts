@@ -29,6 +29,7 @@ const WAIT = rgb(0.478, 0.322, 0);
 
 const TONES: { [C in Report['verdict']['code']]: Color } = {
   verified: PASS,
+  'on-time': PASS,
   changed: FAIL,
   late: FAIL,
   superseded: INK_3,
@@ -37,6 +38,7 @@ const TONES: { [C in Report['verdict']['code']]: Color } = {
   missing: FAIL,
   'wrong-key': FAIL,
   'unsealed-terms': FAIL,
+  unproven: WAIT,
   incomplete: INK_3,
   'receipt-altered': FAIL,
 };
@@ -60,7 +62,15 @@ export type ReportFonts = { regular: Uint8Array | ArrayBuffer; bold: Uint8Array 
 /** The cover of a report about a whole round, with the suppliers that have nothing to verify. */
 export type RoundCover = { title: string; others: { name: string; status: string; note: string }[] };
 
-export async function buildReportPdf(reports: readonly Report[], fonts: ReportFonts, cover?: RoundCover): Promise<Uint8Array> {
+/** A result with the name under which the buyer invited this supplier, when the bid names another one. */
+export type RoundReport = { report: Report; invitedAs?: string | undefined };
+
+export async function buildReportPdf(
+  results: readonly RoundReport[],
+  fonts: ReportFonts,
+  cover?: RoundCover,
+): Promise<Uint8Array> {
+  const reports = results.map(({ report }) => report);
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
   const sheet = new Sheet(pdf, {
@@ -68,8 +78,8 @@ export async function buildReportPdf(reports: readonly Report[], fonts: ReportFo
     bold: await pdf.embedFont(fonts.bold, { subset: true }),
     mono: await pdf.embedFont(StandardFonts.Courier),
   });
-  if (cover) drawCover(sheet, reports, cover);
-  for (const report of reports) drawReport(sheet, report);
+  if (cover) drawCover(sheet, results, cover);
+  for (const result of results) drawReport(sheet, result);
   drawLimits(sheet, [...new Set(reports.flatMap((report) => report.limits))]);
 
   const created = new Date(reports[0]?.generatedAt ?? Date.now());
@@ -84,8 +94,10 @@ export async function buildReportPdf(reports: readonly Report[], fonts: ReportFo
 
 // Contents ---------------------------------------------------------------------------------------
 
-function drawCover(sheet: Sheet, reports: readonly Report[], { title, others }: RoundCover): void {
-  const first = reports[0];
+const invited = (name: string | undefined): string => (name === undefined ? '' : `, invited as ${name}`);
+
+function drawCover(sheet: Sheet, results: readonly RoundReport[], { title, others }: RoundCover): void {
+  const first = results[0]?.report;
   sheet.newPage();
   sheet.text('Round report', { color: INK_3 });
   sheet.gap(6);
@@ -101,13 +113,14 @@ function drawCover(sheet: Sheet, reports: readonly Report[], { title, others }: 
   }
   sheet.gap(26);
   const rows = [
-    ...reports.map(({ subject, verdict, evidence }) => ({
-      name: subject.supplier ?? `${subject.buyer} (requirements)`,
+    ...results.map(({ report: { subject, verdict, evidence }, invitedAs }) => ({
+      name: subject.supplier ? `${subject.supplier}${invited(invitedAs)}` : `${subject.buyer} (requirements)`,
+      key: subject.supplierKey ?? subject.buyerKey,
       status: verdict.title,
       color: TONES[verdict.code],
       note: evidence.blockTime === null ? 'No block time' : utcTime(evidence.blockTime),
     })),
-    ...others.map((other) => ({ ...other, color: INK_3 })),
+    ...others.map((other) => ({ ...other, key: null, color: INK_3 })),
   ];
   sheet.columns([
     { text: 'Participant', x: 0, width: 190, color: INK_3, size: 9 },
@@ -121,14 +134,22 @@ function drawCover(sheet: Sheet, reports: readonly Report[], { title, others }: 
       { text: row.status, x: 200, width: 130, color: row.color, font: 'bold' },
       { text: row.note, x: 340, width: WIDTH - 340, color: INK_2 },
     ]);
+    if (row.key) sheet.columns([{ text: `Key ${row.key}`, x: 0, width: 190, color: INK_3, size: 9 }]);
   }
   sheet.rule();
 }
 
-function drawReport(sheet: Sheet, report: Report): void {
+function drawReport(sheet: Sheet, { report, invitedAs }: RoundReport): void {
   const { subject, verdict, evidence, seals } = report;
   sheet.newPage();
-  sheet.text(subject.kind === 'bid' ? `Proposal of ${subject.supplier}` : `Requirements of ${subject.buyer}`, { font: 'bold' });
+  sheet.text(
+    subject.kind === 'bid'
+      ? `Proposal of ${subject.supplier}${invited(invitedAs)}`
+      : `Requirements of ${subject.buyer}`,
+    {
+      font: 'bold',
+    },
+  );
   sheet.text(subject.round, { color: INK_3 });
   sheet.gap(14);
   sheet.text(verdict.title, { size: 30, leading: 35, font: 'bold', color: TONES[verdict.code] });
@@ -136,7 +157,10 @@ function drawReport(sheet: Sheet, report: Report): void {
   sheet.text(verdict.summary, { size: 11, leading: 16, color: INK_2 });
   sheet.gap(16);
   sheet.pairs([
-    ['Buyer', subject.buyer],
+    ['Buyer', `${subject.buyer}, key ${subject.buyerKey}`],
+    ...(subject.supplier
+      ? ([['Supplier', `${subject.supplier}, key ${subject.supplierKey}`]] as [string, string][])
+      : []),
     ['Deadline', utcTime(subject.deadline)],
     ['Block time', evidence.blockTime === null ? 'Not known' : utcTime(evidence.blockTime)],
     ['Evidence', evidenceText(report)],
@@ -166,17 +190,21 @@ function drawReport(sheet: Sheet, report: Report): void {
     for (const fact of check.facts) {
       const differs = fact.state === 'differ';
       sheet.rule();
-      sheet.columns([
-        { text: fact.label, x: 0, width: 130, color: INK_3 },
-        {
-          text: differs ? `${fact.value} (different)` : fact.value,
-          x: 138,
-          width: WIDTH - 138 - 136,
-          font: fact.kind === 'hash' || fact.kind === 'txid' ? 'mono' : 'regular',
-          color: differs ? FAIL : INK,
-        },
-        { text: SOURCE_NAMES[fact.from], x: WIDTH - 122, width: 122, size: 9, color: INK_3 },
-      ], undefined, 5);
+      sheet.columns(
+        [
+          { text: fact.label, x: 0, width: 130, color: INK_3 },
+          {
+            text: differs ? `${fact.value} (different)` : fact.value,
+            x: 138,
+            width: WIDTH - 138 - 136,
+            font: fact.kind === 'hash' || fact.kind === 'txid' ? 'mono' : 'regular',
+            color: differs ? FAIL : INK,
+          },
+          { text: SOURCE_NAMES[fact.from], x: WIDTH - 122, width: 122, size: 9, color: INK_3 },
+        ],
+        undefined,
+        5,
+      );
     }
   }
   sheet.rule();
@@ -188,7 +216,11 @@ function drawReport(sheet: Sheet, report: Report): void {
       sheet.columns([
         { text: entry.blockTime === null ? 'Waiting' : utcTime(entry.blockTime), x: 0, width: 130 },
         { text: entry.txid, x: 138, width: WIDTH - 138 - 136, font: 'mono' },
-        { text: entry.current ? `${STANDING[entry.standing]}, this one` : STANDING[entry.standing], x: WIDTH - 122, width: 122 },
+        {
+          text: `Version ${entry.version ?? 1}. ${STANDING[entry.standing]}${entry.current ? ', this one' : ''}`,
+          x: WIDTH - 122,
+          width: 122,
+        },
       ]);
     }
     sheet.rule();
@@ -203,7 +235,9 @@ function drawLimits(sheet: Sheet, limits: readonly string[]): void {
 function evidenceText({ evidence }: Report): string {
   const when = utcTime(Math.floor(new Date(evidence.observedAt).getTime() / 1000));
   const tip = `Zcash testnet up to block ${evidence.tipHeight.toLocaleString('en-US')}`;
-  return evidence.source === 'live' ? `${tip}, read at ${when}` : `${tip}, saved at ${when} because the network was not available`;
+  return evidence.source === 'live'
+    ? `${tip}, read at ${when}`
+    : `${tip}, saved at ${when} because the network was not available`;
 }
 
 function drawSeals(sheet: Sheet, recorded: string, recomputed: string | null, inChain: boolean): void {
@@ -217,25 +251,33 @@ function drawSeals(sheet: Sheet, recorded: string, recomputed: string | null, in
     sheet.sign(different === 0, side + 32, side / 2);
   }
   sheet.gap(side + 8);
-  sheet.columns([
-    { text: inChain ? 'Recorded seal' : 'Seal in the receipt', x: 0, width: side + 40, font: 'bold' },
-    { text: 'Seal of these files', x: second, width: WIDTH - second, font: 'bold' },
-  ], undefined, 0);
-  sheet.columns([
-    { text: SOURCE_NAMES[inChain ? 'zcash' : 'receipt'], x: 0, width: side + 40, color: INK_3, size: 9 },
-    {
-      text:
-        different === null
-          ? 'Not computed, because files are missing'
-          : different === 0
-            ? 'All 256 dots match'
-            : `${different} of 256 dots differ`,
-      x: second,
-      width: WIDTH - second,
-      color: different ? FAIL : INK_3,
-      size: 9,
-    },
-  ], undefined, 0);
+  sheet.columns(
+    [
+      { text: inChain ? 'Recorded seal' : 'Seal in the receipt', x: 0, width: side + 40, font: 'bold' },
+      { text: 'Seal of these files', x: second, width: WIDTH - second, font: 'bold' },
+    ],
+    undefined,
+    0,
+  );
+  sheet.columns(
+    [
+      { text: SOURCE_NAMES[inChain ? 'zcash' : 'receipt'], x: 0, width: side + 40, color: INK_3, size: 9 },
+      {
+        text:
+          different === null
+            ? 'Not computed, because files are missing'
+            : different === 0
+              ? 'All 256 dots match'
+              : `${different} of 256 dots differ`,
+        x: second,
+        width: WIDTH - second,
+        color: different ? FAIL : INK_3,
+        size: 9,
+      },
+    ],
+    undefined,
+    0,
+  );
 }
 
 // Layout -----------------------------------------------------------------------------------------
@@ -243,8 +285,24 @@ function drawSeals(sheet: Sheet, recorded: string, recomputed: string | null, in
 type Style = { size?: number; leading?: number; font?: 'regular' | 'bold' | 'mono'; color?: Color };
 type Cell = Style & { text: string; x: number; width: number };
 
-const LOGO_DOTS = [[1, 0], [2, 0], [3, 0], [0, 1], [4, 1], [0, 2], [4, 2], [0, 3], [4, 3], [1, 4], [2, 4], [3, 4]] as const;
-const LOGO_SQUARES = [[3, 3], [4, 4]] as const;
+const LOGO_DOTS = [
+  [1, 0],
+  [2, 0],
+  [3, 0],
+  [0, 1],
+  [4, 1],
+  [0, 2],
+  [4, 2],
+  [0, 3],
+  [4, 3],
+  [1, 4],
+  [2, 4],
+  [3, 4],
+] as const;
+const LOGO_SQUARES = [
+  [3, 3],
+  [4, 4],
+] as const;
 
 /** Writes from top to bottom and starts a new page when the space runs out. */
 class Sheet {
@@ -284,10 +342,14 @@ class Sheet {
 
   pairs(rows: readonly (readonly [label: string, value: string])[]): void {
     for (const [label, value] of rows) {
-      this.columns([
-        { text: label, x: 0, width: 130, color: INK_3 },
-        { text: value, x: 138, width: WIDTH - 138 },
-      ], undefined, 2);
+      this.columns(
+        [
+          { text: label, x: 0, width: 130, color: INK_3 },
+          { text: value, x: 138, width: WIDTH - 138 },
+        ],
+        undefined,
+        2,
+      );
     }
   }
 
@@ -338,10 +400,16 @@ class Sheet {
   seal(value: string, recorded: string | null, x: number, side: number, on: Color): void {
     const dots = dotsOf(value, recorded);
     const cell = side / DOTS_PER_ROW;
-    const draw = (wanted: Dot, shape: (x: number, y: number) => string, paint: { color?: Color; borderColor?: Color; borderWidth?: number }) => {
+    const draw = (
+      wanted: Dot,
+      shape: (x: number, y: number) => string,
+      paint: { color?: Color; borderColor?: Color; borderWidth?: number },
+    ) => {
       const path = dots
         .map((dot, index) =>
-          dot === wanted ? shape(((index % DOTS_PER_ROW) + 0.5) * cell, (Math.floor(index / DOTS_PER_ROW) + 0.5) * cell) : '',
+          dot === wanted
+            ? shape(((index % DOTS_PER_ROW) + 0.5) * cell, (Math.floor(index / DOTS_PER_ROW) + 0.5) * cell)
+            : '',
         )
         .join('');
       if (path) this.#page.drawSvgPath(path, { x: LEFT + x, y: this.#y, borderWidth: 0, ...paint });
@@ -382,12 +450,22 @@ class Sheet {
         page.drawCircle({ x: LEFT + 2 + column * 3.4, y: top + 8 - row * 3.4, size: 1.4, color: INK });
       }
       for (const [column, row] of LOGO_SQUARES) {
-        page.drawRectangle({ x: LEFT + 0.6 + column * 3.4, y: top + 6.6 - row * 3.4, width: 2.8, height: 2.8, color: INK });
+        page.drawRectangle({
+          x: LEFT + 0.6 + column * 3.4,
+          y: top + 6.6 - row * 3.4,
+          width: 2.8,
+          height: 2.8,
+          color: INK,
+        });
       }
       page.drawText('Qalyp Proof', { x: LEFT + 24, y: top - 2, size: 11, font: this.#fonts.bold, color: INK });
       page.drawLine({ start: { x: LEFT, y: 56 }, end: { x: LEFT + WIDTH, y: 56 }, thickness: 0.6, color: RULE });
       const small = { size: 8.5, font: this.#fonts.regular, color: INK_3 };
-      page.drawText(`Created on this device with Qalyp Proof, ${created}. Zcash testnet, for demonstration.`, { x: LEFT, y: 42, ...small });
+      page.drawText(`Created on this device with Qalyp Proof, ${created}. Zcash testnet, for demonstration.`, {
+        x: LEFT,
+        y: 42,
+        ...small,
+      });
       const place = `Page ${index + 1} of ${pages.length}`;
       page.drawText(place, { x: LEFT + WIDTH - small.font.widthOfTextAtSize(place, 8.5), y: 42, ...small });
     });

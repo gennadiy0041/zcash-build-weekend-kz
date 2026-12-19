@@ -12,7 +12,14 @@ import {
   sealToBuyer,
   unpack,
 } from '../../src/protocol/envelope.ts';
-import { invitationKeys, newSecret, supplierKeys, tokenHash, workspaceKeys, fingerprint } from '../../src/protocol/keys.ts';
+import {
+  invitationKeys,
+  newSecret,
+  supplierKeys,
+  tokenHash,
+  workspaceKeys,
+  fingerprint,
+} from '../../src/protocol/keys.ts';
 
 const secretText = new Uint8Array(utf8('Total price: $15,000'));
 

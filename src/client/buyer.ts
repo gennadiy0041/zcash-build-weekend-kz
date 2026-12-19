@@ -19,8 +19,9 @@ import { signRecord } from '../protocol/memo.ts';
 import { checkReceipt, makeRoundReceipt, receiptSchema } from '../protocol/receipt.ts';
 import type { BidReceipt, Receipt, RoundReceipt } from '../protocol/receipt.ts';
 import type { InvitationView, RoundDetail, RoundSummary } from '../shared/api.ts';
+import { repeatWhenLost } from './api.ts';
 import type { Api } from './api.ts';
-import { checkFiles, FileProblem } from './files.ts';
+import { checkFiles, FileProblem, withSealedNames } from './files.ts';
 import type { LocalFile } from './files.ts';
 
 /** What the buyer's browser keeps about a round, encrypted before it leaves the browser. */
@@ -70,7 +71,7 @@ export class Buyer {
     orderId?: string | null;
   }): Promise<string> {
     checkFiles(input.files);
-    const { id, recordAddress } = await this.#api.draftRound(this.token);
+    const { id, recordAddress, fromHeight } = await this.#api.draftRound(this.token);
     const signing = this.#keys.signingFor(recordAddress);
     const manifest = roundManifestSchema.parse({
       protocol: PROTOCOL,
@@ -84,6 +85,7 @@ export class Buyer {
       },
       deadline: input.deadline,
       recordAddress,
+      fromHeight,
       documents: input.files.map((file) => file.entry),
     });
     const opening: Opening<RoundManifest> = { manifest, salt: newSalt() };
@@ -98,12 +100,13 @@ export class Buyer {
     });
     await this.#api.putPackage(this.token, id, await encrypt(packageKey, content, PACKAGE_CONTEXT));
     const vault: RoundVault = { packageKey: toBase64url(packageKey), opening, memo };
-    await this.#api.sealRound(this.token, id, {
+    const body = {
       memo,
       vault: await encryptJson(this.#keys.storageKey, vault, ROUND_VAULT),
       method: input.method,
       orderId: input.orderId ?? null,
-    });
+    };
+    await repeatWhenLost(() => this.#api.sealRound(this.token, id, body));
     return id;
   }
 
@@ -132,7 +135,7 @@ export class Buyer {
 
   /** The receipt with the audit key, for an auditor or an archive. */
   async completeReceipt(round: OpenedRound): Promise<RoundReceipt> {
-    return { ...round.receipt, auditKey: await this.#api.auditKey(this.token, round.id) };
+    return { ...round.receipt, auditKey: (await this.#api.auditKey(this.token, round.id)).viewingKey };
   }
 
   async requirements(id: string): Promise<LocalFile[]> {
@@ -163,7 +166,8 @@ export class Buyer {
   /**
    * Downloads and decrypts the proposal that counts. Works after the round has closed. The
    * supplier wrote the package, so it is accepted only with the receipt of exactly this bid.
-   * Otherwise a supplier could deliver another offer that was sealed elsewhere or later.
+   * Otherwise a supplier could deliver another offer that was sealed elsewhere or later. Proofs
+   * and keys in that receipt are dropped, because the buyer reads the round without them.
    */
   async openProposal(roundId: string, commitment: string): Promise<{ receipt: BidReceipt; files: LocalFile[] }> {
     const round = await this.#api.round(this.token, roundId);
@@ -174,15 +178,22 @@ export class Buyer {
       checkReceipt(header).ok &&
       commit(header.opening) === commitment &&
       commit(header.round) === round.commitment;
-    if (!belongs) throw new FileProblem('The delivered proposal does not belong to the sealed bid. Ask the supplier for the sealed files.');
-    return { receipt: header, files: await Promise.all(files.map(toLocalFile)) };
+    if (!belongs)
+      throw new FileProblem(
+        'The delivered proposal does not belong to the sealed bid. Ask the supplier for the sealed files.',
+      );
+    const receipt: BidReceipt = { ...header, roundSeal: null, delivery: null, auditKey: null };
+    const { documents } = receipt.opening.manifest;
+    return { receipt, files: withSealedNames(documents, await Promise.all(files.map(toLocalFile))) };
   }
 
   async #unseal(sealed: Uint8Array): Promise<Package<Receipt>> {
     try {
       return unpack(await openAsBuyer(this.#keys.sealingSeed, sealed, PROPOSAL_CONTEXT), receiptSchema);
     } catch {
-      throw new FileProblem('The delivered proposal is damaged and cannot be opened. Ask the supplier for the sealed files.');
+      throw new FileProblem(
+        'The delivered proposal is damaged and cannot be opened. Ask the supplier for the sealed files.',
+      );
     }
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatAmount, paymentUri } from '../../src/protocol/zip321.ts';
+import { formatAmount, parsePaymentUri, paymentUri } from '../../src/protocol/zip321.ts';
 
 describe('ZIP 321 payment links', () => {
   it('produces the example from the specification', () => {
@@ -13,6 +13,27 @@ describe('ZIP 321 payment links', () => {
     ).toBe(
       'zcash:ztestsapling10yy2ex5dcqkclhc7z7yrnjq2z6feyjad56ptwlfgmy77dmaqqrl9gyhprdx59qgmsnyfska2kez?amount=1&memo=VGhpcyBpcyBhIHNpbXBsZSBtZW1vLg&message=Thank%20you%20for%20your%20purchase',
     );
+  });
+
+  it('reads its own links again', () => {
+    for (const payment of [
+      { address: 'utest1a', amount: 10_000n, memo: 'QP1.B.1.x_-.y' },
+      { address: 'utest1a', amount: 720_200n },
+      { address: 'utest1a', amount: 123_450_000_001n, memo: 'Қазақша' },
+    ]) {
+      expect(parsePaymentUri(paymentUri({ ...payment, label: 'Qalyp Proof' }))).toEqual(payment);
+    }
+  });
+
+  it.each([
+    ['another scheme', 'bitcoin:utest1a?amount=1'],
+    ['no amount', 'zcash:utest1a?label=x'],
+    ['a negative amount', 'zcash:utest1a?amount=-1'],
+    ['too many decimals', 'zcash:utest1a?amount=0.123456789'],
+    ['a second payment', 'zcash:utest1a?amount=1&address.1=utest1b&amount.1=2'],
+    ['a required parameter that we do not know', 'zcash:utest1a?amount=1&req-pool=x'],
+  ])('refuses a link with %s', (_, link) => {
+    expect(() => parsePaymentUri(link)).toThrow();
   });
 
   it('writes exact decimal amounts', () => {

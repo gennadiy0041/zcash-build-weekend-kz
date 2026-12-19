@@ -16,6 +16,19 @@ export function mergeFiles(current: readonly LocalFile[], added: readonly LocalF
   return [...current.filter((file) => !names.has(file.entry.name)), ...added];
 }
 
+/**
+ * Gives files with sealed contents the names under which they were sealed, so nobody can choose
+ * other names for them after the deadline.
+ */
+export function withSealedNames(sealed: readonly DocumentEntry[], files: readonly LocalFile[]): LocalFile[] {
+  const free = [...files];
+  const named = sealed.flatMap((entry): LocalFile[] => {
+    const index = free.findIndex((file) => file.entry.sha256 === entry.sha256);
+    return index === -1 ? [] : [{ bytes: free.splice(index, 1)[0]!.bytes, entry }];
+  });
+  return [...named, ...free];
+}
+
 export class FileProblem extends Error {
   override name = 'FileProblem';
 }

@@ -14,7 +14,8 @@ import type { Api } from './api.ts';
  */
 export async function verifyOnline(api: Api, receipt: Receipt, files: readonly DocumentEntry[]): Promise<Report> {
   try {
-    const response = await api.evidence(receipt.memo);
+    const { manifest } = receipt.kind === 'round' ? receipt.opening : receipt.round;
+    const response = await api.evidence(receipt.memo, manifest.recordAddress);
     const complete: Receipt = { ...receipt, delivery: receipt.delivery ?? response.delivery };
     const transaction = complete.delivery
       ? await api.transaction(complete.delivery.txid).catch(() => undefined)
@@ -27,8 +28,8 @@ export async function verifyOnline(api: Api, receipt: Receipt, files: readonly D
       ...(transaction ? { transaction } : {}),
     });
   } catch (error) {
-    const unknown = error instanceof ApiError && error.code === 'unknown-round';
-    if (!unknown || !receipt.delivery) throw error;
+    const noEvidence = error instanceof ApiError && ['unknown-round', 'chain-behind'].includes(error.code);
+    if (!noEvidence || !receipt.delivery) throw error;
     return verifyByProofs(api, receipt, files);
   }
 }
@@ -43,5 +44,10 @@ async function verifyByProofs(api: Api, receipt: Receipt, files: readonly Docume
   const transactions = new Map(found.map((transaction) => [transaction.txid, transaction]));
   const tipHeight = Math.max(...found.map((transaction) => transaction.tipHeight));
   const own = transactions.get(receipt.delivery!.txid)!;
-  return verify({ receipt, files, evidence: evidenceFromProofs(receipt, transactions, tipHeight), transaction: own.raw });
+  return verify({
+    receipt,
+    files,
+    evidence: evidenceFromProofs(receipt, transactions, tipHeight),
+    transaction: own.raw,
+  });
 }

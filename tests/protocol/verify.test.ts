@@ -98,7 +98,7 @@ describe('records on the chain', () => {
   });
 
   it('explains that a newer bid replaced this one', async () => {
-    const newer = await makeBid(round, { salt: 12 });
+    const newer = await makeBid(round, { salt: 12, version: 2 });
     const both = evidence([
       onChain(round.memo, { height: 5, blockTime: DEADLINE - 1_200 }),
       onChain(bid.memo, { height: 10, blockTime: DEADLINE - 900 }),
@@ -130,6 +130,49 @@ describe('records on the chain', () => {
   });
 });
 
+describe('limits of what was read', () => {
+  it('does not accuse anybody when a delivery proof is damaged', async () => {
+    const delivery = { txid: 'ab'.repeat(32), pool: 'ironwood', actionIndex: 0, esk: '01'.repeat(32) } as const;
+    const receipt = { ...bid.receipt, delivery };
+    const files = [await entry('proposal.pdf', PROPOSAL)];
+    // Without a viewing key: the proof is all there is, and it does not open.
+    const nothing = { ...evidence([]), scope: 'record' as const };
+    const alone = run({ receipt, files, evidence: nothing, transaction: new Uint8Array(100) });
+    expect(alone.verdict.code).toBe('unproven');
+    expect(check(alone, 'inclusion').summary).toContain('The delivery proof does not open the record');
+    // With the viewing key the record itself was found, so it stays in its block.
+    const read = run({ receipt, files, transaction: new Uint8Array(100) });
+    expect(read.verdict.code).toBe('verified');
+    expect(check(read, 'inclusion')).toMatchObject({
+      status: 'note',
+      summary: expect.stringContaining('does not open it'),
+    });
+  });
+
+  it('waits until the record of the buyer is settled too', async () => {
+    const files = [await entry('proposal.pdf', PROPOSAL)];
+    const young = [onChain(round.memo, { height: null, blockTime: null }), onChain(bid.memo, { height: 4_762_000 })];
+    expect(run({ receipt: bid.receipt, files, evidence: evidence(young) }).verdict.code).toBe('confirming');
+  });
+
+  it('ignores records from before the sealed start height', async () => {
+    const later = await makeRound({ fromHeight: 4_762_000 });
+    const requirements = [await entry('requirements.pdf', REQUIREMENTS)];
+    const at = (height: number) =>
+      run({ receipt: later.receipt, files: requirements, evidence: evidence([onChain(later.memo, { height })]) });
+    expect(at(4_761_999).verdict.code).toBe('missing');
+    expect(at(4_762_000).verdict.code).toBe('verified');
+  });
+
+  it('mentions requirements that were sealed only after the bid', () => {
+    const reversed = evidence([onChain(bid.memo, { height: 10 }), onChain(round.memo, { height: 20 })]);
+    expect(check(run({ receipt: bid.receipt, evidence: reversed }), 'deadline')).toMatchObject({
+      status: 'note',
+      summary: expect.stringContaining('only after this bid'),
+    });
+  });
+});
+
 describe('identity', () => {
   it('fails when the key never accepted an invitation', async () => {
     const files = [await entry('proposal.pdf', PROPOSAL)];
@@ -140,16 +183,29 @@ describe('identity', () => {
   it('says where the answer comes from', () => {
     const identityOf = (receipt: Receipt, signer?: 'invited' | 'not-invited') =>
       check(run({ receipt, ...(signer ? { signer } : {}) }), 'identity');
-    expect(identityOf(bid.receipt, 'invited')).toMatchObject({ from: 'server', summary: expect.stringContaining('accepted the invitation') });
-    expect(identityOf(bid.receipt)).toMatchObject({ from: 'device', summary: expect.stringContaining('supplier key in the receipt') });
+    expect(identityOf(bid.receipt, 'invited')).toMatchObject({
+      from: 'server',
+      summary: expect.stringContaining('accepted the invitation'),
+    });
+    expect(identityOf(bid.receipt)).toMatchObject({
+      from: 'device',
+      summary: expect.stringContaining('supplier key in the receipt'),
+    });
     // A buyer never accepts an invitation.
-    expect(identityOf(round.receipt, 'invited')).toMatchObject({ from: 'device', summary: expect.stringContaining('buyer key in the receipt') });
-    expect(identityOf(round.receipt, 'not-invited')).toMatchObject({ from: 'server', status: 'fail', summary: 'This round was opened with another key.' });
+    expect(identityOf(round.receipt, 'invited')).toMatchObject({
+      from: 'device',
+      summary: expect.stringContaining('buyer key in the receipt'),
+    });
+    expect(identityOf(round.receipt, 'not-invited')).toMatchObject({
+      from: 'server',
+      status: 'fail',
+      summary: 'This round was opened with another key.',
+    });
   });
 
   it('never claims that a legal identity was verified', () => {
     const { facts, summary } = check(run({ receipt: bid.receipt }), 'identity');
-    expect(summary).toContain('Qalyp does not verify who holds it');
+    expect(summary).toContain('Nobody has verified the names');
     expect(facts).toContainEqual({ label: 'Legal identity', value: 'Not verified by Qalyp', from: 'server' });
   });
 });
@@ -176,12 +232,48 @@ describe('receipts', () => {
   });
 
   it.each([
-    ['fingerprint', (r: any) => { r.opening.manifest.documents[0].sha256 = 'a'.repeat(64); }, 'were edited'],
-    ['supplier name', (r: any) => { r.opening.manifest.supplier.name = 'Someone Else'; }, 'were edited'],
-    ['salt', (r: any) => { r.opening.salt = testSecret(1); }, 'were edited'],
-    ['deadline', (r: any) => { r.round.manifest.deadline += 3600; }, 'different version of the round'],
-    ['requirements', (r: any) => { r.round.manifest.documents[0].size += 1; }, 'different version of the round'],
-    ['memo', (r: any) => { r.memo = r.memo.slice(0, -2) + 'AA'; }, 'signature is broken'],
+    [
+      'fingerprint',
+      (r: any) => {
+        r.opening.manifest.documents[0].sha256 = 'a'.repeat(64);
+      },
+      'were edited',
+    ],
+    [
+      'supplier name',
+      (r: any) => {
+        r.opening.manifest.supplier.name = 'Someone Else';
+      },
+      'were edited',
+    ],
+    [
+      'salt',
+      (r: any) => {
+        r.opening.salt = testSecret(1);
+      },
+      'were edited',
+    ],
+    [
+      'deadline',
+      (r: any) => {
+        r.round.manifest.deadline += 3600;
+      },
+      'different version of the round',
+    ],
+    [
+      'requirements',
+      (r: any) => {
+        r.round.manifest.documents[0].size += 1;
+      },
+      'different version of the round',
+    ],
+    [
+      'memo',
+      (r: any) => {
+        r.memo = r.memo.slice(0, -2) + 'AA';
+      },
+      'signature is broken',
+    ],
   ])('detects an edited %s', (_label, change, reason) => {
     const [code, summary] = verdictOf(edited(change));
     expect(code).toBe('receipt-altered');
@@ -202,7 +294,7 @@ describe('receipts', () => {
 });
 
 describe('several documents', () => {
-  it('pairs files by contents and by name', async () => {
+  it('pairs files by name and by contents', async () => {
     const { compareDocuments } = await import('../../src/protocol/verify.ts');
     const price = await entry('price.pdf', '$15,000');
     const plan = await entry('plan.pdf', 'twelve weeks');
@@ -211,11 +303,19 @@ describe('several documents', () => {
     const result = (files: Parameters<typeof compareDocuments>[1]) =>
       compareDocuments([price, plan], files).map((item) => item.status);
     expect(result([plan, price])).toEqual(['match', 'match']);
-    expect(result([price, renamed])).toEqual(['match', 'match']);
+    expect(result([price, renamed])).toEqual(['match', 'renamed']);
     expect(result([plan, changedPrice])).toEqual(['changed', 'match']);
     expect(result([price])).toEqual(['match', 'missing']);
     expect(result([{ ...changedPrice, name: 'final.pdf' }, plan])).toEqual(['changed', 'match']);
     expect(result([])).toEqual(['missing', 'missing']);
+    // The contents of both are sealed, but not under these names.
+    expect(
+      result([
+        { ...price, name: 'plan.pdf' },
+        { ...plan, name: 'price.pdf' },
+      ]),
+    ).toEqual(['changed', 'changed']);
+    expect(result([price, { ...price, name: 'plan.pdf' }])).toEqual(['match', 'changed']);
   });
 });
 

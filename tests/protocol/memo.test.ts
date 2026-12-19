@@ -19,14 +19,20 @@ describe('record memo', () => {
     });
     expect(parseMemo(bid.memo)).toEqual({
       ok: true,
-      record: { kind: 'bid', round: round.commitment, commitment: bid.commitment, key: bid.signing.publicKey },
+      record: {
+        kind: 'bid',
+        version: 1,
+        round: round.commitment,
+        commitment: bid.commitment,
+        key: bid.signing.publicKey,
+      },
     });
   });
 
   it('fits into a Zcash memo', async () => {
     const round = await makeRound();
     const bid = await makeBid(round);
-    expect(utf8(bid.memo).length).toBe(224);
+    expect(utf8(bid.memo).length).toBe(226);
     expect(utf8(round.memo).length).toBeLessThan(MEMO_CAPACITY);
   });
 
@@ -39,11 +45,12 @@ describe('record memo', () => {
     const round = await makeRound();
     const { memo } = await makeBid(round);
     const parts = memo.split('.');
-    for (const index of [2, 3, 4, 5]) {
+    for (const index of [3, 4, 5, 6]) {
       const edited = [...parts];
       edited[index] = (edited[index]!.startsWith('A') ? 'B' : 'A') + edited[index]!.slice(1);
       expect(parseMemo(edited.join('.'))).toEqual({ ok: false, reason: 'bad-signature' });
     }
+    expect(parseMemo(memo.replace('QP1.B.1.', 'QP1.B.2.'))).toEqual({ ok: false, reason: 'bad-signature' });
     const otherDeadline = round.memo.replace(String(round.opening.manifest.deadline), '1797700001');
     expect(parseMemo(otherDeadline)).toEqual({ ok: false, reason: 'bad-signature' });
   });
@@ -60,12 +67,29 @@ describe('record memo', () => {
     expect(parseMemo(value)).toEqual({ ok: false, reason: 'not-a-record' });
   });
 
+  it.each([0, 1.5, 1000])('has no version %s', async (version) => {
+    const round = await makeRound();
+    const { key, secretKey } = { key: round.signing.publicKey, secretKey: round.signing.secretKey };
+    const record = { kind: 'bid', version, round: round.commitment, commitment: round.commitment, key } as const;
+    expect(() => signRecord(record, secretKey)).toThrow('from 1 to 999');
+    expect(parseMemo((await makeBid(round)).memo.replace('.1.', `.${version}.`))).toEqual({
+      ok: false,
+      reason: 'not-a-record',
+    });
+  });
+
   it('will not sign in the name of another key', async () => {
     const round = await makeRound();
     const stranger = supplierKeys(testSecret(99)).signing;
     expect(() =>
       signRecord(
-        { kind: 'bid', round: round.commitment, commitment: round.commitment, key: round.signing.publicKey },
+        {
+          kind: 'bid',
+          version: 1,
+          round: round.commitment,
+          commitment: round.commitment,
+          key: round.signing.publicKey,
+        },
         stranger.secretKey,
       ),
     ).toThrow('does not belong');

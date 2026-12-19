@@ -14,13 +14,8 @@ import type { BidManifest, Opening, RoundManifest } from './manifest.ts';
  */
 export const RECEIPT_FORMAT = 'qalyp-proof-receipt/1';
 
-/** Read-only access to the records of one round, and of that round only. */
-export const auditKeySchema = z.strictObject({
-  viewingKey: z.string().regex(/^uviewtest1[a-z0-9]+$/, 'Expected a testnet viewing key'),
-  /** First block that can contain a record of the round. */
-  fromHeight: z.number().int().nonnegative(),
-});
-export type AuditKey = z.infer<typeof auditKeySchema>;
+/** Unified full viewing key of the round account. Reads the records of this round and cannot spend. */
+export const auditKeySchema = z.string().regex(/^uviewtest1[a-z0-9]+$/, 'Expected a testnet viewing key');
 
 /**
  * Opens the one shielded output that carries this record. With it anyone can fetch the public
@@ -146,11 +141,7 @@ export function makeRoundReceipt(opening: Opening<RoundManifest>, memo: string):
   return { format: RECEIPT_FORMAT, kind: 'round', network: 'testnet', opening, memo, delivery: null, auditKey: null };
 }
 
-export function makeBidReceipt(
-  opening: Opening<BidManifest>,
-  round: Opening<RoundManifest>,
-  memo: string,
-): BidReceipt {
+export function makeBidReceipt(opening: Opening<BidManifest>, round: Opening<RoundManifest>, memo: string): BidReceipt {
   const common = { format: RECEIPT_FORMAT, network: 'testnet', memo, delivery: null, auditKey: null } as const;
   return { ...common, kind: 'bid', opening, round, roundSeal: null };
 }

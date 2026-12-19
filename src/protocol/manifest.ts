@@ -27,8 +27,10 @@ const label = (max: number) =>
     .max(max)
     .refine((text) => text.isWellFormed(), 'Expected valid Unicode text');
 
+export const fileName = label(LIMITS.fileName);
+
 export const documentSchema = z.strictObject({
-  name: label(LIMITS.fileName),
+  name: fileName,
   size: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/, 'Expected a SHA-256 digest in hex'),
 });
@@ -57,6 +59,11 @@ export const roundManifestSchema = z.strictObject({
   deadline: z.number().int().positive(),
   /** The round's own shielded address. Every record of the round must arrive here. */
   recordAddress: z.string().regex(/^utest1[a-z0-9]+$/, 'Expected a testnet unified address'),
+  /**
+   * Height of the chain when the round was prepared. Everybody who looks for its records starts to
+   * read here. It is sealed, because whoever could choose a later start could hide records.
+   */
+  fromHeight: z.number().int().positive(),
   documents,
 });
 

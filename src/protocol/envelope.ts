@@ -2,7 +2,7 @@ import { Aes256Gcm, CipherSuite, HkdfSha256 } from '@hpke/core';
 import { DhkemX25519HkdfSha256 } from '@hpke/dhkem-x25519';
 import { z } from 'zod';
 import { concat, fromBase64url, fromUtf8, randomBytes, toBase64url, utf8 } from './bytes.ts';
-import { LIMITS, PROTOCOL } from './manifest.ts';
+import { fileName, LIMITS, PROTOCOL } from './manifest.ts';
 
 /**
  * Everything the server stores for the parties is encrypted in their browsers first:
@@ -21,7 +21,11 @@ async function aesKey(key: Uint8Array, usage: 'encrypt' | 'decrypt'): Promise<Cr
 }
 
 /** AES-256-GCM. The result is the random nonce followed by the ciphertext. */
-export async function encrypt(key: Uint8Array, plaintext: Uint8Array, context: string): Promise<Uint8Array<ArrayBuffer>> {
+export async function encrypt(
+  key: Uint8Array,
+  plaintext: Uint8Array,
+  context: string,
+): Promise<Uint8Array<ArrayBuffer>> {
   const iv = randomBytes(IV_LENGTH);
   const sealed = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: aad(context) },
@@ -45,7 +49,12 @@ export async function encryptJson(key: Uint8Array, value: unknown, context: stri
   return toBase64url(await encrypt(key, utf8(JSON.stringify(value)), context));
 }
 
-export async function decryptJson<T>(key: Uint8Array, sealed: string, context: string, schema: z.ZodType<T>): Promise<T> {
+export async function decryptJson<T>(
+  key: Uint8Array,
+  sealed: string,
+  context: string,
+  schema: z.ZodType<T>,
+): Promise<T> {
   return schema.parse(JSON.parse(fromUtf8(await decrypt(key, fromBase64url(sealed), context))));
 }
 
@@ -64,14 +73,22 @@ export async function sealingPublicKey(seed: Uint8Array): Promise<string> {
   return toBase64url(new Uint8Array(await suite.kem.serializePublicKey(publicKey)));
 }
 
-export async function sealToBuyer(publicKey: string, plaintext: Uint8Array, context: string): Promise<Uint8Array<ArrayBuffer>> {
+export async function sealToBuyer(
+  publicKey: string,
+  plaintext: Uint8Array,
+  context: string,
+): Promise<Uint8Array<ArrayBuffer>> {
   const recipientPublicKey = await suite.kem.deserializePublicKey(concat(fromBase64url(publicKey)).buffer);
   const sender = await suite.createSenderContext({ recipientPublicKey, info: aad(context).buffer });
   const ciphertext = await sender.seal(concat(plaintext).buffer);
   return concat(new Uint8Array(sender.enc), new Uint8Array(ciphertext));
 }
 
-export async function openAsBuyer(seed: Uint8Array, sealed: Uint8Array, context: string): Promise<Uint8Array<ArrayBuffer>> {
+export async function openAsBuyer(
+  seed: Uint8Array,
+  sealed: Uint8Array,
+  context: string,
+): Promise<Uint8Array<ArrayBuffer>> {
   const { privateKey } = await buyerKeyPair(seed);
   const recipient = await suite.createRecipientContext({
     recipientKey: privateKey,
@@ -88,7 +105,7 @@ const MAGIC = utf8('QPK1');
 const PREFIX_LENGTH = MAGIC.length + 4;
 const indexSchema = z.strictObject({
   header: z.unknown(),
-  files: z.array(z.strictObject({ name: z.string(), size: z.number().int().nonnegative() })).max(LIMITS.documents),
+  files: z.array(z.strictObject({ name: fileName, size: z.number().int().nonnegative() })).max(LIMITS.documents),
 });
 
 export function pack(content: Package<unknown>): Uint8Array<ArrayBuffer> {

@@ -21,15 +21,20 @@ const report = verify({
 
 describe('report as a PDF', () => {
   it('is a complete document that names the round and the time of the check', async () => {
-    const pdf = await PDFDocument.load(await buildReportPdf([report], fonts));
+    const pdf = await PDFDocument.load(await buildReportPdf([{ report }], fonts));
     expect(pdf.getTitle()).toBe(`Verification report: ${report.subject.round}`);
     expect(pdf.getCreationDate()).toEqual(new Date('2026-12-20T10:00:00Z'));
     expect(pdf.getPageCount()).toBeGreaterThanOrEqual(2);
   });
 
   it('puts a cover in front of several results and accepts names in other scripts', async () => {
-    const cover = { title: 'Қауіпсіздік тексеруі', others: [{ name: 'Жеткізуші', status: 'No record', note: 'Nothing to verify' }] };
-    const pdf = await PDFDocument.load(await buildReportPdf([report, report], fonts, cover));
+    const cover = {
+      title: 'Қауіпсіздік тексеруі',
+      others: [{ name: 'Жеткізуші', status: 'No record', note: 'Nothing to verify' }],
+    };
+    const pdf = await PDFDocument.load(
+      await buildReportPdf([{ report }, { report, invitedAs: 'Mallory Ltd' }], fonts, cover),
+    );
     expect(pdf.getTitle()).toBe('Round report: Қауіпсіздік тексеруі');
     expect(pdf.getPageCount()).toBeGreaterThan(3);
   });

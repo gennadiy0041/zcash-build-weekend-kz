@@ -1,4 +1,3 @@
-import type { AuditKey } from '../protocol/receipt.ts';
 import type {
   Allowance,
   ApiProblem,
@@ -10,6 +9,7 @@ import type {
   Product,
   ReviewResponse,
   RoundDetail,
+  RoundDraft,
   RoundSummary,
   SealView,
   ServerStatus,
@@ -26,6 +26,22 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+  }
+}
+
+/**
+ * Sends a request once more when its answer was lost. Only for requests that the server
+ * recognises, because then the first one may have worked.
+ */
+export async function repeatWhenLost<T>(request: () => Promise<T>, attempts = 3): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await request();
+    } catch (error) {
+      const lost = error instanceof ApiError && error.status === 0;
+      if (!lost || attempt >= attempts) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt * 700));
+    }
   }
 }
 
@@ -79,7 +95,7 @@ export class Api {
   // Buyer
   allowance = (token: string) => this.#json<Allowance>('GET', '/allowance', token);
   rounds = (token: string) => this.#json<RoundSummary[]>('GET', '/rounds', token);
-  draftRound = (token: string) => this.#json<{ id: string; recordAddress: string }>('POST', '/rounds', token);
+  draftRound = (token: string) => this.#json<RoundDraft>('POST', '/rounds', token);
   round = (token: string, id: string) => this.#json<RoundDetail>('GET', `/rounds/${id}`, token);
   putPackage = async (token: string, id: string, bytes: Uint8Array): Promise<void> => {
     await this.#send('PUT', `/rounds/${id}/package`, token, { bytes });
@@ -90,7 +106,7 @@ export class Api {
     id: string,
     body: { memo: string; vault: string; method: 'relay' | 'wallet'; orderId: string | null },
   ) => this.#json<RoundDetail>('POST', `/rounds/${id}/seal`, token, body);
-  auditKey = (token: string, id: string) => this.#json<AuditKey>('GET', `/rounds/${id}/audit-key`, token);
+  auditKey = (token: string, id: string) => this.#json<{ viewingKey: string }>('GET', `/rounds/${id}/audit-key`, token);
   invite = (token: string, id: string, body: { accessHash: string; wrappedKey: string; vault: string }) =>
     this.#json<{ id: string }>('POST', `/rounds/${id}/invitations`, token, body);
   revoke = async (token: string, id: string, invitation: string): Promise<void> => {
@@ -108,11 +124,14 @@ export class Api {
   putProposal = async (token: string, commitment: string, bytes: Uint8Array): Promise<void> => {
     await this.#send('PUT', `/invitation/proposals/${commitment}`, token, { bytes });
   };
-  sealBid = (token: string, body: { memo: string; method: 'relay' | 'wallet'; automatic: boolean }) =>
-    this.#json<SealView>('POST', '/invitation/bids', token, body);
+  sealBid = (
+    token: string,
+    body: { memo: string; openingHash: string; method: 'relay' | 'wallet'; automatic: boolean },
+  ) => this.#json<SealView>('POST', '/invitation/bids', token, body);
 
   // Anyone with a receipt
-  evidence = (memo: string) => this.#json<EvidenceResponse>('POST', '/evidence', undefined, { memo });
+  evidence = (memo: string, recordAddress: string) =>
+    this.#json<EvidenceResponse>('POST', '/evidence', undefined, { memo, recordAddress });
   transaction = (txid: string) => this.#bytes(`/transactions/${txid}`);
   demo = () => this.#json<DemoRound>('GET', '/demo');
   placeOf = (txid: string) => this.#json<TransactionPlace>('GET', `/transactions/${txid}/place`);

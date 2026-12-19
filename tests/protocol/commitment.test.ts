@@ -28,6 +28,7 @@ describe('commitment', () => {
       buyer: { name: 'Openwissel Foundation', signingKey: key(0), sealingKey: key(32) },
       deadline: 1_797_700_000,
       recordAddress: 'utest1exampleaddress',
+      fromHeight: 4_761_900,
       documents: [
         {
           name: 'requirements.pdf',
@@ -36,7 +37,7 @@ describe('commitment', () => {
         },
       ],
     };
-    expect(commit({ manifest, salt: testSecret(7) })).toBe('mfMaM2zV4iYF5P4RWVKGWjWYDqLeR4t61MF2NX7OOUM');
+    expect(commit({ manifest, salt: testSecret(7) })).toBe('DYYLySynB0Eu_F1gJfYk08qUb9k8UwTMEMbVww5DiWg');
   });
 
   it('does not depend on the order of the fields', async () => {
@@ -56,15 +57,16 @@ describe('commitment', () => {
     expect(bitsThatDiffer(original.commitment, changed.commitment)).toBeGreaterThan(90);
   });
 
-  it('changes with the deadline, the address and the salt', async () => {
+  it('changes with the deadline, the address, the start height and the salt', async () => {
     const { opening, commitment } = await makeRound();
     const { manifest, salt } = opening;
     const variants = [
       commit({ manifest: { ...manifest, deadline: manifest.deadline + 1 }, salt }),
       commit({ manifest: { ...manifest, recordAddress: 'utest1other' }, salt }),
+      commit({ manifest: { ...manifest, fromHeight: manifest.fromHeight + 1 }, salt }),
       commit({ manifest, salt: testSecret(3) }),
     ];
-    expect(new Set([commitment, ...variants]).size).toBe(4);
+    expect(new Set([commitment, ...variants]).size).toBe(5);
   });
 
   it('refuses a short salt', async () => {
