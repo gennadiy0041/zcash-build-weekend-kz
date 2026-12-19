@@ -38,5 +38,7 @@ if (rows.length === 0) {
     const left = value === 0 ? '' : `${(((value - cost) / value) * 100).toFixed(1)}%`;
     line(product, String(orders), formatAmount(BigInt(zatoshis)), dollars(value), dollars(cost), left);
   }
-  console.log('\nTestnet charges a tenth of the list price. The AI cost is the real charge of Overpay.');
+  console.log(
+    '\nTestnet charges a tenth of the list price. The AI cost is the real charge of Overpay,\nor the full hold of a call whose answer was lost.',
+  );
 }

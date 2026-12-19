@@ -10,7 +10,7 @@ import { evidence, makeBid, makeRound, onChain } from '../support/fixtures.ts';
 const round = await makeRound();
 const bid = await makeBid(round);
 const other = await makeRound({ secret: 7, salt: 8 });
-const auditKey = { viewingKey: 'uviewtest1sample', fromHeight: 4_761_900 };
+const auditKey = 'uviewtest1sample';
 const recorded = evidence([onChain(round.memo), onChain(bid.memo)]);
 
 describe('sample round', () => {
@@ -50,7 +50,7 @@ describe('sample round', () => {
     expect(demo.view().evidence.source).toBe('snapshot');
     await demo.refresh();
     expect(demo.view().evidence.source).toBe('live');
-    expect(asked[0]).toEqual([auditKey, 4_762_010]);
+    expect(asked[0]).toEqual([auditKey, round.opening.manifest, 4_762_010]);
   });
 
   it('keeps the saved evidence when the network does not answer', async () => {
@@ -61,11 +61,14 @@ describe('sample round', () => {
 
   it('answers for records of its own round only', async () => {
     const demo = Demo.open(folder, { read: async () => recorded, log })!;
-    expect(demo.evidenceFor(bid.memo)).toMatchObject({ signer: 'invited', phase: 'closed' });
+    const address = round.opening.manifest.recordAddress;
+    expect(demo.evidenceFor(bid.memo, address)).toMatchObject({ signer: 'invited', phase: 'closed' });
     const stranger = await makeBid(round, { secret: 99 });
-    expect(demo.evidenceFor(stranger.memo)).toMatchObject({ signer: 'not-invited' });
-    expect(demo.evidenceFor(other.memo)).toBeNull();
-    expect(demo.evidenceFor('not a record')).toBeNull();
+    expect(demo.evidenceFor(stranger.memo, address)).toMatchObject({ signer: 'not-invited' });
+    expect(demo.evidenceFor(other.memo, 'utest1elsewhere')).toBeNull();
+    expect(demo.evidenceFor('not a record', address)).toBeNull();
+    // An invented round that names this address is answered with what really arrived there.
+    expect(demo.evidenceFor(other.memo, address)).toMatchObject({ evidence: { scope: 'inbox' }, phase: 'closed' });
   });
 
   it('refuses a damaged receipt at the start instead of showing it', async () => {

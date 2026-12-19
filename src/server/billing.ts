@@ -27,7 +27,7 @@ const PRODUCT_NAMES: { readonly [P in Product]: string } = {
 
 /** Rounds up to 100 zatoshis, so the amount is short enough to compare by eye. */
 export function priceInZatoshis(listCents: number, usdPerZec: number, percent = TESTNET_PERCENT): number {
-  const coins = (listCents / 100) * (percent / 100) / usdPerZec;
+  const coins = ((listCents / 100) * (percent / 100)) / usdPerZec;
   return Math.ceil((coins * Number(ZATOSHIS)) / 100) * 100;
 }
 
@@ -75,7 +75,7 @@ export class Billing {
       this.#store.markPaid(id);
       return this.order(workspaceId, id);
     }
-    if (this.#monitor.state !== 'ready') {
+    if (!this.#monitor.hasRead(BILLING_ACCOUNT)) {
       throw new Problem(503, 'chain-unavailable', 'Zcash testnet cannot be read right now. Try again in a minute.');
     }
     const { usdPerZec } = await this.#rates.current();

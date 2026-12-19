@@ -31,7 +31,11 @@ const MAX_JSON_BYTES = 128 * 1024;
 const memo = z.string().min(1).max(MEMO_CAPACITY);
 const method = z.enum(['relay', 'wallet']);
 /** Ciphertext in base64url. The server cannot check more than its form. */
-const sealedText = (max: number) => z.string().regex(/^[A-Za-z0-9_-]+$/).max(max);
+const sealedText = (max: number) =>
+  z
+    .string()
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .max(max);
 
 const publishBody = z.strictObject({
   memo,
@@ -46,8 +50,9 @@ const inviteBody = z.strictObject({
   vault: sealedText(4 * 1024),
 });
 const acceptBody = z.strictObject({ supplierKey: key32 });
-const bidBody = z.strictObject({ memo, method, automatic: z.boolean() });
-const evidenceBody = z.strictObject({ memo });
+const openingHash = z.string().regex(/^[0-9a-f]{64}$/);
+const bidBody = z.strictObject({ memo, openingHash, method, automatic: z.boolean() });
+const evidenceBody = z.strictObject({ memo, recordAddress: z.string().max(400) });
 const orderBody = z.strictObject({ product: z.enum(['round', 'review']) });
 const reviewBody = z.strictObject({
   orderId: z.string().max(64),
@@ -74,7 +79,7 @@ export type Services = {
   trustProxy: boolean;
 };
 
-type Env = { Variables: { workspace: string; invitation: InvitationRow } };
+type Env = { Variables: { workspace: string; invitation: InvitationRow; owner: string } };
 
 export function createApp(services: Services): Hono<Env> {
   const { store, monitor, relay, rounds, billing, reviews, assistant, reader, demo, log } = services;
@@ -127,7 +132,11 @@ export function createApp(services: Services): Hono<Env> {
         throw new Problem(429, 'too-many-requests', 'Too many requests. Wait a minute and try again.');
       }
       if (!day.allow(client)) {
-        throw new Problem(429, 'too-many-requests', 'This is enough for one day on a public server. Try again tomorrow.');
+        throw new Problem(
+          429,
+          'too-many-requests',
+          'This is enough for one day on a public server. Try again tomorrow.',
+        );
       }
       await next();
     };
@@ -138,13 +147,16 @@ export function createApp(services: Services): Hono<Env> {
 
   /** The token never reaches the database or a log. Its hash is the workspace ID. */
   const asBuyer: MiddlewareHandler<Env> = async (c, next) => {
-    c.set('workspace', tokenHash(bearer(c)));
+    c.set('workspace', tokenHash(bearer(c, 1)[0]!));
     await next();
   };
+  /** The first part comes from the link, the second one from the browser of the supplier. */
   const asSupplier: MiddlewareHandler<Env> = async (c, next) => {
-    const invitation = store.invitationByAccess(tokenHash(bearer(c)));
+    const [access, owner] = bearer(c, 2) as [string, string];
+    const invitation = store.invitationByAccess(tokenHash(access));
     if (!invitation) throw new Problem(404, 'unknown-invitation', 'This invitation does not exist or was taken back.');
     c.set('invitation', invitation);
+    c.set('owner', tokenHash(owner));
     await next();
   };
 
@@ -161,7 +173,8 @@ export function createApp(services: Services): Hono<Env> {
         medianTime: clock?.medianTime ?? null,
         readAt: monitor.lastRead?.toISOString() ?? null,
       },
-      relay: { state: relay.status.state, readyNotes: relay.status.readyNotes },
+      // No balance and no number of coins: whoever watched them could tell when a bid is sealed.
+      relay: { available: relay.available },
       billing: {
         enabled: billing.enabled,
         freeRounds: FREE_ROUNDS,
@@ -180,9 +193,7 @@ export function createApp(services: Services): Hono<Env> {
 
   api.get('/rounds', asBuyer, (c) => c.json(rounds.list(c.get('workspace'))));
 
-  api.post('/rounds', asBuyer, limited(12, 40), async (c) =>
-    c.json(await rounds.createDraft(c.get('workspace')), 201),
-  );
+  api.post('/rounds', asBuyer, limited(12, 12), async (c) => c.json(await rounds.createDraft(c.get('workspace')), 201));
 
   api.get('/rounds/:id', asBuyer, (c) => c.json(rounds.detail(c.get('workspace'), c.req.param('id'))));
 
@@ -191,12 +202,10 @@ export function createApp(services: Services): Hono<Env> {
     return c.body(null, 204);
   });
 
-  api.get('/rounds/:id/package', asBuyer, (c) =>
-    ciphertext(c, rounds.package(c.get('workspace'), c.req.param('id'))),
-  );
+  api.get('/rounds/:id/package', asBuyer, (c) => ciphertext(c, rounds.package(c.get('workspace'), c.req.param('id'))));
 
   api.post('/rounds/:id/seal', asBuyer, limited(20), json, async (c) =>
-    c.json(await rounds.publish(c.get('workspace'), c.req.param('id'), publishBody.parse(await c.req.json()))),
+    c.json(rounds.publish(c.get('workspace'), c.req.param('id'), publishBody.parse(await c.req.json()))),
   );
 
   api.put('/rounds/:id/vault', asBuyer, json, async (c) => {
@@ -204,9 +213,7 @@ export function createApp(services: Services): Hono<Env> {
     return c.body(null, 204);
   });
 
-  api.get('/rounds/:id/audit-key', asBuyer, (c) =>
-    c.json(rounds.auditKey(c.get('workspace'), c.req.param('id'))),
-  );
+  api.get('/rounds/:id/audit-key', asBuyer, (c) => c.json(rounds.auditKey(c.get('workspace'), c.req.param('id'))));
 
   api.post('/rounds/:id/invitations', asBuyer, limited(40, 400), json, async (c) =>
     c.json(rounds.invite(c.get('workspace'), c.req.param('id'), inviteBody.parse(await c.req.json())), 201),
@@ -224,30 +231,30 @@ export function createApp(services: Services): Hono<Env> {
   // Supplier -----------------------------------------------------------------------------------
 
   api.get('/invitation', limited(120), asSupplier, (c) =>
-    c.json(rounds.invitation(c.get('invitation'))),
+    c.json(rounds.invitation(c.get('invitation'), c.get('owner'))),
   );
 
   api.get('/invitation/package', asSupplier, (c) => ciphertext(c, rounds.invitationPackage(c.get('invitation'))));
 
   api.post('/invitation/accept', asSupplier, json, async (c) => {
-    rounds.accept(c.get('invitation'), acceptBody.parse(await c.req.json()).supplierKey);
+    rounds.accept(c.get('invitation'), c.get('owner'), acceptBody.parse(await c.req.json()).supplierKey);
     return c.body(null, 204);
   });
 
   api.put('/invitation/proposals/:commitment', asSupplier, limited(20), binary, async (c) => {
-    rounds.putProposal(c.get('invitation'), key32.parse(c.req.param('commitment')), await bytes(c));
+    rounds.putProposal(c.get('invitation'), c.get('owner'), key32.parse(c.req.param('commitment')), await bytes(c));
     return c.body(null, 204);
   });
 
   api.post('/invitation/bids', asSupplier, limited(20, 120), json, async (c) =>
-    c.json(rounds.sealBid(c.get('invitation'), bidBody.parse(await c.req.json())), 201),
+    c.json(rounds.sealBid(c.get('invitation'), c.get('owner'), bidBody.parse(await c.req.json())), 201),
   );
 
   // Anyone with a receipt ----------------------------------------------------------------------
 
   api.post('/evidence', limited(60), json, async (c) => {
-    const { memo } = evidenceBody.parse(await c.req.json());
-    return c.json(demo?.evidenceFor(memo) ?? rounds.evidenceFor(memo));
+    const { memo, recordAddress } = evidenceBody.parse(await c.req.json());
+    return c.json(demo?.evidenceFor(memo, recordAddress) ?? rounds.evidenceFor(memo, recordAddress));
   });
 
   api.get('/demo', (c) => {
@@ -257,15 +264,16 @@ export function createApp(services: Services): Hono<Env> {
 
   // Public chain data, so a browser can open a delivery proof on its own.
   const publicTransaction = async (c: Context) => {
-    const txid = z.string().regex(/^[0-9a-f]{64}$/).parse(c.req.param('txid'));
+    const txid = z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .parse(c.req.param('txid'));
     const transaction = await reader.transaction(txid);
     if (!transaction) throw notFound('The transaction');
     return transaction;
   };
 
-  api.get('/transactions/:txid', limited(60), async (c) =>
-    ciphertext(c, (await publicTransaction(c)).raw),
-  );
+  api.get('/transactions/:txid', limited(60), async (c) => ciphertext(c, (await publicTransaction(c)).raw));
 
   api.get('/transactions/:txid/place', limited(60), async (c) => {
     const { height, blockTime } = await publicTransaction(c);
@@ -320,10 +328,12 @@ export function createApp(services: Services): Hono<Env> {
   return app;
 }
 
-function bearer(c: Context): string {
-  const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(c.req.header('Authorization') ?? '');
-  if (!match) throw new Problem(401, 'no-access', 'This request needs an access key.');
-  return match[1]!;
+function bearer(c: Context, parts: number): string[] {
+  const tokens = (c.req.header('Authorization') ?? '').replace(/^Bearer /, '').split('.');
+  if (tokens.length !== parts || !tokens.every((token) => /^[A-Za-z0-9_-]{43}$/.test(token))) {
+    throw new Problem(401, 'no-access', 'This request needs an access key.');
+  }
+  return tokens;
 }
 
 async function bytes(c: Context): Promise<Uint8Array> {

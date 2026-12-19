@@ -102,7 +102,9 @@ export class ShieldedChain extends FakeChain {
         (await inner.received(key)).map((payment) => ({ ...payment, disclosure: disclosureOf(key, payment) })),
       transaction: async (txid) => {
         const transaction = this.transactions.find((candidate) => candidate.txid === txid);
-        return transaction ? { raw: this.#raw.get(txid)!, height: transaction.height, blockTime: transaction.time } : null;
+        return transaction
+          ? { raw: this.#raw.get(txid)!, height: transaction.height, blockTime: transaction.time }
+          : null;
       },
     };
   }

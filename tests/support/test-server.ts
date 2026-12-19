@@ -1,4 +1,4 @@
-import { defineNetwork } from '@zcashlabs/zcash.js';
+import { accountFromViewingKey, addresses, defineNetwork, diversifierIndex } from '@zcashlabs/zcash.js';
 import { Api } from '../../src/client/api.ts';
 import type { LocalFile } from '../../src/client/files.ts';
 import { readFile } from '../../src/client/files.ts';
@@ -14,7 +14,7 @@ import { receiverHex } from '../../src/server/chain/reader.ts';
 import type { ChainReader, Received } from '../../src/server/chain/reader.ts';
 import type { Balance, Output } from '../../src/server/chain/spending-wallet.ts';
 import { addressOfViewingKey, deriveViewingKeys } from '../../src/server/chain/wallets.ts';
-import type { Registry } from '../../src/server/keystore.ts';
+import type { AccountLedger, Registry } from '../../src/server/keystore.ts';
 import { silentLogger } from '../../src/server/logger.ts';
 import { BILLING_ACCOUNT, Monitor } from '../../src/server/monitor.ts';
 import { Relay } from '../../src/server/relay.ts';
@@ -22,7 +22,7 @@ import type { Payer } from '../../src/server/relay.ts';
 import { Rounds } from '../../src/server/rounds.ts';
 import { Store } from '../../src/server/store.ts';
 
-const network = await defineNetwork('testnet');
+export const network = await defineNetwork('testnet');
 
 /** Viewing keys of the public BIP 39 test phrase. Real derivation, worthless keys. */
 const keys = await deriveViewingKeys(network, `${'abandon '.repeat(23)}art`, [0, 1, 2, 3, 4, 5]);
@@ -34,6 +34,20 @@ export const registry: Registry = {
   billing: keys[0]!,
   rounds: keys.slice(1).map((ufvk, position) => ({ index: position + 1, ufvk })),
 };
+
+/** Any further address of an account. A wallet with the viewing key reads it like the first one. */
+export async function otherAddress(viewingKey: string, index = 7): Promise<string> {
+  const account = await accountFromViewingKey({
+    network,
+    format: 'ufvk',
+    encoded: viewingKey,
+    enabledPools: ['ironwood'],
+  });
+  const request = { format: 'unified', transparent: 'omit', sapling: 'omit', ironwood: 'require' } as const;
+  const { address } = await addresses.derive({ account, index: diversifierIndex(BigInt(index)), request });
+  await account.viewing.dispose();
+  return address;
+}
 
 const START = 1_797_690_000;
 
@@ -87,9 +101,10 @@ export class FakeChain {
     });
     return {
       watch: async ({ key, viewingKey }) => {
-        const first = receiverHex(await addressOfViewingKey(network, viewingKey))!;
+        const own = [await addressOfViewingKey(network, viewingKey), await otherAddress(viewingKey)];
         // After a restart the wallet recognises every address of the account again.
-        accounts.set(key, new Set([first, ...(key === BILLING_ACCOUNT ? this.#billingReceivers : [])]));
+        const others = key === BILLING_ACCOUNT ? this.#billingReceivers : [];
+        accounts.set(key, new Set([...own.map((address) => receiverHex(address)!), ...others]));
       },
       refresh: async () => clock(),
       received: async (key) =>
@@ -114,19 +129,7 @@ export class FakeChain {
         ),
       freshAddress: async (key) => {
         this.#addresses += 1;
-        const { addresses, accountFromViewingKey, diversifierIndex } = await import('@zcashlabs/zcash.js');
-        const account = await accountFromViewingKey({
-          network,
-          format: 'ufvk',
-          encoded: registry.billing,
-          enabledPools: ['ironwood'],
-        });
-        const { address } = await addresses.derive({
-          account,
-          index: diversifierIndex(BigInt(1_000 + this.#addresses)),
-          request: { format: 'unified', transparent: 'omit', sapling: 'omit', ironwood: 'require' },
-        });
-        await account.viewing.dispose();
+        const address = await otherAddress(registry.billing, 1_000 + this.#addresses);
         const receiver = receiverHex(address)!;
         this.#billingReceivers.add(receiver);
         accounts.get(key)!.add(receiver);
@@ -170,6 +173,11 @@ export class FakePayer implements Payer {
 
 export type Exchange = { method: string; path: string; request: Uint8Array; response: Uint8Array; headers: string };
 
+export function memoryLedger(): AccountLedger {
+  const used = new Set<number>();
+  return { isUsed: (index) => used.has(index), markUsed: (index) => void used.add(index) };
+}
+
 export async function startServer(options: {
   chain: FakeChain;
   database?: string;
@@ -179,6 +187,7 @@ export async function startServer(options: {
   dailyRecords?: number;
   webRoot?: string;
   samplesRoot?: string;
+  ledger?: AccountLedger;
 }) {
   const { chain } = options;
   const store = new Store(options.database ?? ':memory:');
@@ -190,17 +199,18 @@ export async function startServer(options: {
   const payer = options.payer === undefined ? new FakePayer(chain) : options.payer;
   const now = () => chain.time;
   const relay = new Relay({ payer, dailyRecords: options.dailyRecords ?? 1_000, store, monitor, log, now });
-  const rounds = new Rounds({ store, monitor, relay, reader, registry, billing, log, now });
+  const ledger = options.ledger ?? memoryLedger();
+  const rounds = new Rounds({ store, monitor, relay, reader, registry, ledger, billing, now });
   const assistant = options.assistant ?? assistantOff;
   const reviews = new Reviews({ store, assistant, log });
-  await monitor.watch({ key: BILLING_ACCOUNT, viewingKey: registry.billing, fromHeight: 1 });
-  await rounds.resume();
+  monitor.follow({ key: BILLING_ACCOUNT, viewingKey: registry.billing, fromHeight: 1 });
+  rounds.resume();
 
   /** One turn of the server's loop: read the chain, then everything that follows from it. */
   const tick = async (): Promise<void> => {
     await monitor.refresh();
     billing.onRead();
-    await rounds.onRead();
+    rounds.onRead();
     await relay.work();
   };
   await tick();

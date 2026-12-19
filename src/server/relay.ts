@@ -25,13 +25,16 @@ export const RECORD_ZATOSHIS = 10_000n;
 const FEE_ZATOSHIS = 10_000n;
 const NEEDED = RECORD_ZATOSHIS + FEE_ZATOSHIS;
 
+/** Why an older version of a bid is not sent any more. */
+export const REPLACED = 'Replaced by a newer version before it was sent.';
+
 /** Waits longer after each failure: 10, 20, 40 seconds and so on, at most 5 minutes. */
 const pauseAfter = (attempts: number): number => Math.min(300, 5 * 2 ** attempts);
 /** A transaction expires after 120 blocks, about 50 minutes. After that it can be sent again. */
 const EXPIRY_MS = 60 * 60 * 1000;
 
 export type RelayStatus = {
-  state: 'off' | 'starting' | 'ready' | 'refilling' | 'empty';
+  state: 'off' | 'starting' | 'ready' | 'refilling' | 'empty' | 'offline';
   zatoshis: number;
   /** How many records can be sent right now without waiting for change. */
   readyNotes: number;
@@ -84,6 +87,7 @@ export class Relay {
 
   /** Works through the queue. Safe to call at any time and as often as needed. */
   work(): Promise<void> {
+    this.#giveUpExpired();
     this.#again = true;
     this.#working ??= this.#drain().finally(() => {
       this.#working = null;
@@ -113,7 +117,34 @@ export class Relay {
         }
       } catch (error) {
         this.#log.warn('The relay could not reach the network, it will try again', error);
+        this.#status = { ...this.#status, state: 'offline' };
       }
+      this.#explainQueue();
+    }
+  }
+
+  /** After the deadline nobody waits for these records any more. Needs neither coins nor the network. */
+  #giveUpExpired(): void {
+    for (const seal of this.#store.sealsIn('queued')) {
+      const deadline = this.#store.round(seal.round_id)?.deadline ?? Infinity;
+      if (this.#now() >= deadline) {
+        this.#store.updateSeal(seal.memo, {
+          state: 'failed',
+          problem: 'The deadline passed before our relay could send the record.',
+        });
+      }
+    }
+  }
+
+  /** Whoever waits longer than one turn learns why, and is offered to pay for the record. */
+  #explainQueue(): void {
+    if (this.available) return;
+    for (const seal of this.#store.sealsIn('queued')) {
+      if (seal.problem === null)
+        this.#store.updateSeal(seal.memo, {
+          state: 'queued',
+          problem: 'Our relay cannot send the record right now. It keeps trying until the deadline.',
+        });
     }
   }
 
@@ -130,26 +161,28 @@ export class Relay {
     for (const seal of this.#store.sealsIn('queued', 'sending', 'sent', 'waiting', 'failed')) {
       const account = roundAccount(seal.round_id);
       // Without a look at the round nobody knows whether the record has arrived.
-      if (!this.#monitor.isWatching(account)) continue;
-      const onChain = this.#store.payments(account).find((payment) => payment.memo === seal.memo);
+      if (!this.#monitor.hasRead(account)) continue;
+      // Without a height the transaction has lost its block in a reorganisation.
+      const onChain = this.#store
+        .payments(account)
+        .find((payment) => payment.memo === seal.memo && payment.height !== null);
       if (onChain) {
         if (seal.txid !== onChain.txid || seal.state !== 'sent') {
           this.#store.updateSeal(seal.memo, { state: 'sent', txid: onChain.txid });
         }
       } else if (seal.state === 'sending' || (seal.state === 'sent' && Date.now() - seal.updated_at > EXPIRY_MS)) {
         // Interrupted or expired. A duplicate would be harmless: a repeated memo counts once.
-        this.#store.updateSeal(seal.memo, { state: 'queued' });
+        // Nobody needs an older version any more.
+        const replaced = this.#store.hasNewerVersion(seal);
+        this.#store.updateSeal(seal.memo, replaced ? { state: 'failed', problem: REPLACED } : { state: 'queued' });
       }
     }
   }
 
   async #send(payer: Payer, seal: SealRow): Promise<void> {
     const round = this.#store.round(seal.round_id);
-    if (!round?.deadline) return;
-    if (this.#now() >= round.deadline) {
-      this.#store.updateSeal(seal.memo, { state: 'failed', problem: 'The deadline passed before the network accepted the record.' });
-      return;
-    }
+    // The supplier can replace a version while this loop waits for the network.
+    if (!round?.deadline || this.#now() >= round.deadline || this.#store.seal(seal.memo)?.state !== 'queued') return;
     this.#store.updateSeal(seal.memo, { state: 'sending', attempt: true });
     try {
       const txid = await payer.send(
@@ -163,7 +196,10 @@ export class Relay {
     } catch (error) {
       this.#log.warn('Record not sent, it will be tried again', error);
       this.#retryAt.set(seal.memo, this.#now() + pauseAfter(seal.attempts + 1));
-      this.#store.updateSeal(seal.memo, { state: 'queued', problem: 'The network has not accepted the record yet. We keep trying until the deadline.' });
+      this.#store.updateSeal(seal.memo, {
+        state: 'queued',
+        problem: 'The network has not accepted the record yet. We keep trying until the deadline.',
+      });
     }
   }
 }

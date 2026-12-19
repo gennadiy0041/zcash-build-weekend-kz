@@ -18,7 +18,8 @@ beforeEach(async () => {
 });
 afterEach(() => overpay.stop());
 
-const assistant = () => new OverpayAssistant({ token: 'test-key', url: overpay.url, model: 'test/model', maxCents: 25 });
+const assistant = () =>
+  new OverpayAssistant({ token: 'test-key', url: overpay.url, model: 'test/model', maxCents: 25 });
 
 /** Answers the order with a finished inference result. */
 function deliver(content: Record<string, unknown>, order: Record<string, unknown> = {}): void {
@@ -96,6 +97,12 @@ describe('Overpay inference', () => {
     await expect(assistant().review(TEXT)).rejects.toMatchObject({ code: 'assistant-unreadable', costCents: 1.3125 });
   });
 
+  it('counts the full hold when the order was placed but its end is unknown', async () => {
+    const placed = fixture('orders_create_paid');
+    overpay.stub('GET', `/api/v1/orders/${(placed.data ?? placed).id}`, { status: 500, body: { error: 'broken' } });
+    await expect(assistant().review(TEXT)).rejects.toMatchObject({ costCents: 25 });
+  });
+
   it('cuts an answer that is too long instead of wasting it', async () => {
     deliver(call({ ...sampleReview, summary: 'a'.repeat(2_000), questions: Array.from({ length: 40 }, () => 'Why?') }));
     const { review } = await assistant().review(TEXT);
@@ -150,7 +157,12 @@ describe('paid reviews', () => {
     const id = await paidOrder();
     answers.push(async () => ({ review: sampleReview, costCents: 1.3125, model: 'test/model-1' }));
     expect((await server.api.startReview(token, id, TEXT)).status).toBe('running');
-    expect(await finished(id)).toMatchObject({ status: 'done', review: sampleReview, costCents: 1.3125, listCents: 200 });
+    expect(await finished(id)).toMatchObject({
+      status: 'done',
+      review: sampleReview,
+      costCents: 1.3125,
+      listCents: 200,
+    });
     expect((await server.api.order(token, id)).status).toBe('used');
   });
 
@@ -190,7 +202,11 @@ describe('paid reviews', () => {
     await server.api.startReview(token, id, TEXT);
     await finished(id);
     server.store.forgetReviews(Date.now() + 1);
-    new Reviews({ store: server.store, assistant: new OverpayAssistant({ token: 't', url: overpay.url, model: 'm', maxCents: 1 }), log: silentLogger });
+    new Reviews({
+      store: server.store,
+      assistant: new OverpayAssistant({ token: 't', url: overpay.url, model: 'm', maxCents: 1 }),
+      log: silentLogger,
+    });
     await expect(server.api.review(token, id)).rejects.toMatchObject({ status: 404 });
     await expect(server.api.startReview(token, id, TEXT)).rejects.toMatchObject({ code: 'order-not-paid' });
   });

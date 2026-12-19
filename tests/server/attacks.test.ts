@@ -6,15 +6,15 @@ import { verifyOnline } from '../../src/client/verifier.ts';
 import { commit, newSalt } from '../../src/protocol/commitment.ts';
 import { pack, sealToBuyer } from '../../src/protocol/envelope.ts';
 import { newSecret, supplierKeys } from '../../src/protocol/keys.ts';
-import { signRecord } from '../../src/protocol/memo.ts';
+import { parseMemo, signRecord } from '../../src/protocol/memo.ts';
 import type { BidReceipt, Receipt } from '../../src/protocol/receipt.ts';
 import { ShieldedChain } from '../support/shielded-chain.ts';
-import { startServer, textFile } from '../support/test-server.ts';
-import type { TestServer } from '../support/test-server.ts';
+import { otherAddress, startServer, textFile } from '../support/test-server.ts';
+import type { FakePayer, TestServer } from '../support/test-server.ts';
 
 /**
  * Attacks on a running server by its own users, with real note encryption and delivery proofs.
- * Each one gave a wrong result once, during our own review.
+ * Each one gave a wrong result once, during our own reviews.
  */
 const LATE_PRICE = 'Total price: $19,000. Written after the deadline.';
 
@@ -35,7 +35,10 @@ async function settle(blocks = 1): Promise<void> {
   await server.tick();
 }
 
-async function openRound(title = 'Security review', options: { minutes?: number; method?: 'relay' | 'wallet' } = {}): Promise<string> {
+async function openRound(
+  title = 'Security review',
+  options: { minutes?: number; method?: 'relay' | 'wallet' } = {},
+): Promise<string> {
   const id = await buyer.createRound({
     title,
     buyerName: 'Openwissel Foundation',
@@ -47,17 +50,29 @@ async function openRound(title = 'Security review', options: { minutes?: number;
   return id;
 }
 
-async function invite(round: string, name = 'Pewter Latch Security'): Promise<{ supplier: Supplier; invitation: string }> {
+async function invite(
+  round: string,
+  name = 'Pewter Latch Security',
+): Promise<{ supplier: Supplier; invitation: string }> {
   const { id, link } = await buyer.invite(round, name);
   const supplier = new Supplier(server.api, link.split('#')[1]!, newSecret());
   await supplier.accept();
   return { supplier, invitation: id };
 }
 
-async function bid(supplier: Supplier, text: string, options: { automatic?: boolean; method?: 'relay' | 'wallet' } = {}) {
-  const { opening } = await supplier.open();
+async function bid(
+  supplier: Supplier,
+  text: string,
+  options: { automatic?: boolean; method?: 'relay' | 'wallet' } = {},
+) {
+  const { opening, detail } = await supplier.open();
   const files = [await textFile('proposal.pdf', text)];
-  const receipt = supplier.prepareBid({ name: 'Pewter Latch Security', files, round: opening });
+  const receipt = supplier.prepareBid({
+    name: 'Pewter Latch Security',
+    files,
+    round: opening,
+    version: supplier.nextVersion(detail),
+  });
   await supplier.sealBid(receipt, files, { method: options.method ?? 'relay', automatic: options.automatic ?? true });
   return { receipt, files };
 }
@@ -68,7 +83,11 @@ async function close(minutes = 61): Promise<void> {
 }
 
 const check = (receipt: Receipt, files: readonly LocalFile[]) =>
-  verifyOnline(server.api, receipt, files.map((file) => file.entry));
+  verifyOnline(
+    server.api,
+    receipt,
+    files.map((file) => file.entry),
+  );
 
 async function released(round: string): Promise<string> {
   const { suppliers } = await buyer.round(round);
@@ -79,7 +98,11 @@ async function released(round: string): Promise<string> {
 async function deliver(supplier: Supplier, sealed: BidReceipt, header: BidReceipt, files: LocalFile[]): Promise<void> {
   const content = pack({ header, files: files.map(({ entry, bytes }) => ({ name: entry.name, bytes })) });
   const { sealingKey } = sealed.round.manifest.buyer;
-  await server.api.putProposal(supplier.token, commit(sealed.opening), await sealToBuyer(sealingKey, content, PROPOSAL_CONTEXT));
+  await server.api.putProposal(
+    supplier.token,
+    commit(sealed.opening),
+    await sealToBuyer(sealingKey, content, PROPOSAL_CONTEXT),
+  );
 }
 
 describe('a dishonest supplier', () => {
@@ -87,13 +110,51 @@ describe('a dishonest supplier', () => {
     const { supplier } = await invite(await openRound());
     await close();
     const { opening } = await supplier.open();
-    const terms = { manifest: { ...opening.manifest, deadline: opening.manifest.deadline + 7 * 86_400 }, salt: newSalt() };
+    const terms = {
+      manifest: { ...opening.manifest, deadline: opening.manifest.deadline + 7 * 86_400 },
+      salt: newSalt(),
+    };
     const files = [await textFile('proposal.pdf', LATE_PRICE)];
-    const receipt = supplier.prepareBid({ name: 'Late supplier', files, round: terms });
+    const receipt = supplier.prepareBid({ name: 'Late supplier', files, round: terms, version: 1 });
     const txid = chain.broadcast([{ to: opening.manifest.recordAddress, amount: 10_000n, memo: receipt.memo }]);
     await settle(12);
     const report = await check({ ...receipt, delivery: chain.proofOfSender(txid) }, files);
     expect(report.verdict.code).toBe('unsealed-terms');
+  });
+
+  it('cannot verify a late bid with an invented round at the address of the real one', async () => {
+    const { supplier } = await invite(await openRound());
+    await close();
+    const { opening } = await supplier.open();
+    const fake = supplierKeys(newSecret()).signing;
+    const manifest = {
+      ...opening.manifest,
+      deadline: opening.manifest.deadline + 7 * 86_400,
+      buyer: { ...opening.manifest.buyer, signingKey: fake.publicKey },
+    };
+    const terms = { manifest, salt: newSalt() };
+    const files = [await textFile('proposal.pdf', LATE_PRICE)];
+    const late = supplier.prepareBid({ name: 'Late supplier', files, round: terms, version: 1 });
+    const record = {
+      kind: 'round',
+      deadline: manifest.deadline,
+      commitment: commit(terms),
+      key: fake.publicKey,
+    } as const;
+    const memo = signRecord(record, fake.secretKey);
+    const sealed = chain.broadcast([{ to: manifest.recordAddress, amount: 10_000n, memo }]);
+    await settle();
+    const txid = chain.broadcast([{ to: manifest.recordAddress, amount: 10_000n, memo: late.memo }]);
+    await settle(12);
+    const receipt = {
+      ...late,
+      delivery: chain.proofOfSender(txid),
+      roundSeal: { memo, delivery: chain.proofOfSender(sealed) },
+    };
+    expect((await check(receipt, files)).verdict).toMatchObject({
+      code: 'unsealed-terms',
+      summary: expect.stringContaining('Another key'),
+    });
   });
 
   it('cannot deliver another offer in place of the sealed one', async () => {
@@ -118,10 +179,35 @@ describe('a dishonest supplier', () => {
     await settle(12);
     await close();
     const annex = await textFile('price-annex.pdf', LATE_PRICE);
-    await expect(supplier.openBid(receipt, [...files, annex])).rejects.toThrow('price-annex.pdf is not part of your sealed bid');
+    await expect(supplier.openBid(receipt, [...files, annex])).rejects.toThrow(
+      'price-annex.pdf is not part of your sealed bid',
+    );
     await deliver(supplier, receipt, receipt, [...files, annex]);
     const opened = await buyer.openProposal(round, await released(round));
     expect((await check(opened.receipt, opened.files)).verdict.code).toBe('changed');
+  });
+
+  it('cannot let two sealed prices change places after closing', async () => {
+    const round = await openRound();
+    const { supplier } = await invite(round);
+    const { opening, detail } = await supplier.open();
+    const files = [await textFile('lot-1.pdf', 'Price: $10,000'), await textFile('lot-2.pdf', 'Price: $50,000')];
+    const version = supplier.nextVersion(detail);
+    const receipt = supplier.prepareBid({ name: 'Pewter Latch Security', files, round: opening, version });
+    await supplier.sealBid(receipt, files, { method: 'relay', automatic: false });
+    await settle(12);
+    await close();
+    const [first, second] = files as [LocalFile, LocalFile];
+    const swapped = [
+      { ...first, entry: { ...first.entry, name: 'lot-2.pdf' } },
+      { ...second, entry: { ...second.entry, name: 'lot-1.pdf' } },
+    ];
+    expect((await check(receipt, swapped)).verdict.code).toBe('changed');
+    await expect(supplier.openBid(receipt, swapped)).rejects.toThrow('not the file you sealed');
+    // With an own client the supplier can send them anyway. The buyer still gets the sealed names.
+    await deliver(supplier, receipt, receipt, swapped);
+    const opened = await buyer.openProposal(round, await released(round));
+    expect(opened.files.map(({ entry }) => entry)).toEqual(files.map(({ entry }) => entry));
   });
 
   it('cannot accuse the buyer with a record from another round', async () => {
@@ -132,27 +218,82 @@ describe('a dishonest supplier', () => {
     const { memo } = (await supplier.detail()).roundSeal;
     chain.broadcast([{ to: recordAddress, amount: 10_000n, memo }]);
     await settle(12);
-    expect((await check((await buyer.round(second)).receipt, await buyer.requirements(second))).verdict.code).toBe('verified');
+    expect((await check((await buyer.round(second)).receipt, await buyer.requirements(second))).verdict.code).toBe(
+      'verified',
+    );
   });
 
-  it('cannot seal the round before the buyer does', async () => {
+  it('learns nothing about the round before the buyer has sealed it', async () => {
     const round = await openRound('Security review', { method: 'wallet' });
+    const { link } = await buyer.invite(round, 'Early supplier');
+    const supplier = new Supplier(server.api, link.split('#')[1]!, newSecret());
+    const seen = server.traffic.length;
+    await expect(supplier.open()).rejects.toMatchObject({ code: 'not-sealed-yet' });
+    await expect(server.api.invitationPackage(supplier.token)).rejects.toMatchObject({ code: 'not-sealed-yet' });
+    await expect(supplier.accept()).rejects.toMatchObject({ code: 'not-sealed-yet' });
+    const { seal } = await buyer.round(round);
+    const answers = server.traffic
+      .slice(seen, -1)
+      .map(({ response }) => new TextDecoder().decode(response))
+      .join();
+    expect(answers).not.toContain(seal.payment!.address);
+    chain.broadcast([{ to: seal.payment!.address, amount: 10_000n, memo: seal.memo }]);
+    await settle();
+    expect((await supplier.open()).genuine).toBe(true);
+  });
+
+  it('cannot take back a proposal that the buyer can already read', async () => {
+    const round = await openRound();
     const { supplier } = await invite(round);
-    const { opening } = await supplier.open();
-    const { signing } = supplierKeys(newSecret());
-    const fake = signRecord({ kind: 'round', deadline: opening.manifest.deadline, commitment: commit(opening), key: signing.publicKey }, signing.secretKey);
-    chain.broadcast([{ to: opening.manifest.recordAddress, amount: 10_000n, memo: fake }]);
+    const { receipt, files } = await bid(supplier, 'Total price: $15,000.');
     await settle(12);
-    const waiting = await buyer.round(round);
-    const files = await buyer.requirements(round);
-    expect((await check(waiting.receipt, files)).verdict.code).toBe('missing');
-    chain.broadcast([{ to: waiting.seal.payment!.address, amount: 10_000n, memo: waiting.seal.memo }]);
+    await close();
+    // The same request again is harmless, for example after a lost answer. The first delivery stays.
+    await deliver(supplier, receipt, receipt, []);
+    expect((await buyer.openProposal(round, await released(round))).files[0]!.entry).toEqual(files[0]!.entry);
+  });
+
+  it('cannot hide a bid that counts behind a wrong delivery proof', async () => {
+    const round = await openRound();
+    const { supplier } = await invite(round);
+    const { receipt, files } = await bid(supplier, 'Total price: $15,000.', { automatic: false });
     await settle(12);
-    expect((await check((await buyer.round(round)).receipt, files)).verdict.code).toBe('verified');
+    await close();
+    const elsewhere = {
+      txid: chain.transactions[0]!.txid,
+      pool: 'ironwood',
+      actionIndex: 0,
+      esk: '01'.repeat(32),
+    } as const;
+    await deliver(supplier, receipt, { ...receipt, delivery: elsewhere }, files);
+    const opened = await buyer.openProposal(round, await released(round));
+    expect((await check(opened.receipt, opened.files)).verdict.code).toBe('verified');
   });
 });
 
 describe('a dishonest buyer', () => {
+  it('learns nothing from the invitation link, although the buyer wrote it', async () => {
+    const round = await openRound();
+    const { id, link } = await buyer.invite(round, 'Pewter Latch Security');
+    const secret = link.split('#')[1]!;
+    const supplier = new Supplier(server.api, secret, newSecret());
+    await supplier.accept();
+    const { receipt } = await bid(supplier, 'Total price: $9,000.', { method: 'wallet' });
+    await settle();
+    const buyerWithLink = new Supplier(server.api, secret, newSecret());
+    const seen = server.traffic.length;
+    expect(await buyerWithLink.detail()).toMatchObject({
+      id,
+      supplierKey: supplier.signingKey,
+      seals: [],
+      proposals: [],
+    });
+    const answers = server.traffic.slice(seen).map(({ response }) => new TextDecoder().decode(response));
+    expect(answers.join()).not.toContain(receipt.memo);
+    await expect(deliver(buyerWithLink, receipt, receipt, [])).rejects.toMatchObject({ code: 'not-owner' });
+    await expect(buyerWithLink.accept()).rejects.toMatchObject({ code: 'already-accepted' });
+  });
+
   it('does not receive the signed record of a version that was never sent', async () => {
     const round = await openRound();
     const { supplier } = await invite(round);
@@ -164,16 +305,115 @@ describe('a dishonest buyer', () => {
     expect(answers.join()).not.toContain(receipt.memo);
   });
 
+  it('sees a record only when it is in a block, and cannot tell from the public status that one was sent', async () => {
+    const round = await openRound();
+    const { supplier } = await invite(round);
+    const before = await server.api.status();
+    const { receipt } = await bid(supplier, 'Total price: $15,000.');
+    await server.tick();
+    expect((await supplier.detail()).seals[0]!.progress).toBe('sent');
+    expect((await supplier.detail()).evidence.memos.map(({ memo }) => memo)).toContain(receipt.memo);
+    expect(JSON.stringify(await buyer.round(round))).not.toContain(receipt.memo);
+    expect((await server.api.status()).relay).toEqual(before.relay);
+    await settle();
+    expect((await buyer.round(round)).evidence.memos.map(({ memo }) => memo)).toContain(receipt.memo);
+  });
+
   it('cannot keep a removed supplier in the list of invited keys', async () => {
     const round = await openRound();
     const { supplier, invitation } = await invite(round);
     const { opening } = await supplier.open();
     const files = [await textFile('proposal.pdf', 'Total price: $15,000.')];
-    const receipt = supplier.prepareBid({ name: 'Removed supplier', files, round: opening });
+    const receipt = supplier.prepareBid({ name: 'Removed supplier', files, round: opening, version: 1 });
     await buyer.revoke(round, invitation);
     chain.broadcast([{ to: opening.manifest.recordAddress, amount: 10_000n, memo: receipt.memo }]);
     await settle(12);
     expect((await check(receipt, files)).verdict.code).toBe('wrong-key');
+  });
+});
+
+describe('a record at another address of the round account', () => {
+  it('does not count, because no delivery proof could show it', async () => {
+    const round = await openRound('Security review', { method: 'wallet' });
+    const { seal, recordAddress } = await buyer.round(round);
+    const { viewingKey } = await server.api.auditKey(buyer.token, round);
+    chain.broadcast([{ to: await otherAddress(viewingKey), amount: 10_000n, memo: seal.memo }]);
+    await settle(12);
+    expect((await buyer.round(round)).seal.progress).toBe('waiting');
+    chain.broadcast([{ to: recordAddress, amount: 10_000n, memo: seal.memo }]);
+    await settle(12);
+    expect((await buyer.round(round)).seal.progress).toBe('recorded');
+  });
+});
+
+describe('a supplier without the browser that sealed the bid', () => {
+  it('can still open it with the link, the receipt and the sealed files', async () => {
+    const round = await openRound();
+    const { link } = await buyer.invite(round, 'Pewter Latch Security');
+    const secret = link.split('#')[1]!;
+    const supplier = new Supplier(server.api, secret, newSecret());
+    await supplier.accept();
+    const { receipt, files } = await bid(supplier, 'Total price: $15,000.', { automatic: false });
+    await settle(12);
+    const elsewhere = new Supplier(server.api, secret, newSecret());
+    await expect(elsewhere.openBid(receipt, files)).rejects.toMatchObject({ code: 'not-owner' });
+    await close();
+    // The link alone is not enough: the buyer has it too and could deliver something unreadable.
+    const guessed = { ...receipt, opening: { ...receipt.opening, salt: newSalt() } };
+    await expect(elsewhere.openBid(guessed, files)).rejects.toMatchObject({ code: 'not-owner' });
+    await elsewhere.openBid(receipt, files);
+    expect((await buyer.openProposal(round, await released(round))).files[0]!.entry).toEqual(files[0]!.entry);
+  });
+});
+
+describe('two versions of a bid', () => {
+  it('keep their order when the older one reaches the chain last', async () => {
+    const round = await openRound();
+    const { supplier } = await invite(round);
+    const older = await bid(supplier, 'Total price: $1,500. A zero is missing.', { method: 'wallet' });
+    const newer = await bid(supplier, 'Total price: $15,000.');
+    await settle();
+    // Anybody who has the record of the older version can still pay for it.
+    const { recordAddress } = await buyer.round(round);
+    chain.broadcast([{ to: recordAddress, amount: 10_000n, memo: older.receipt.memo }]);
+    await settle(12);
+    await close();
+    expect(await released(round)).toBe(commit(newer.receipt.opening));
+    expect((await check(older.receipt, older.files)).verdict.code).toBe('superseded');
+    expect((await check(newer.receipt, newer.files)).verdict.code).toBe('verified');
+  });
+
+  it('keep the older one when the newer one is never paid for', async () => {
+    const round = await openRound();
+    const { supplier } = await invite(round);
+    (server.payer as FakePayer).broken = new Error('connection lost');
+    const older = await bid(supplier, 'Total price: $15,000.');
+    await settle();
+    await bid(supplier, 'Total price: $14,000.', { method: 'wallet' });
+    (server.payer as FakePayer).broken = null;
+    for (let turn = 0; turn < 12; turn += 1) await settle();
+    await close();
+    expect(await released(round)).toBe(commit(older.receipt.opening));
+    expect((await check(older.receipt, older.files)).verdict.code).toBe('verified');
+  });
+
+  it('are not both paid for when the network fails at first', async () => {
+    const round = await openRound();
+    const { supplier } = await invite(round);
+    (server.payer as FakePayer).broken = new Error('connection lost');
+    await bid(supplier, 'Total price: $1,500. A zero is missing.');
+    await settle();
+    const newer = await bid(supplier, 'Total price: $15,000.');
+    (server.payer as FakePayer).broken = null;
+    for (let turn = 0; turn < 40; turn += 1) await settle();
+    const { seals, evidence } = await supplier.detail();
+    expect(seals.map((seal) => [seal.progress, seal.problem, seal.payment])).toEqual([
+      ['failed', 'Replaced by a newer version before it was sent.', null],
+      ['recorded', null, null],
+    ]);
+    expect(evidence.memos.filter(({ memo }) => parseMemo(memo).ok)).toHaveLength(2);
+    await close();
+    expect(await released(round)).toBe(commit(newer.receipt.opening));
   });
 });
 
@@ -210,9 +450,18 @@ describe('a receipt on a server that does not know the round', () => {
       roundSeal: { memo: roundSeal.memo, delivery: roundSeal.delivery },
     };
     const other = await startServer({ chain, billing: false });
-    const report = await verifyOnline(other.api, complete, files.map((file) => file.entry));
-    expect(report).toMatchObject({ verdict: { code: 'verified' }, evidence: { scope: 'record' } });
-    const incomplete = await verifyOnline(other.api, { ...complete, roundSeal: null }, files.map((file) => file.entry));
+    const report = await verifyOnline(
+      other.api,
+      complete,
+      files.map((file) => file.entry),
+    );
+    // Good, but not "verified": a delivery proof cannot show that there is no newer version.
+    expect(report).toMatchObject({ verdict: { code: 'on-time' }, evidence: { scope: 'record' } });
+    const incomplete = await verifyOnline(
+      other.api,
+      { ...complete, roundSeal: null },
+      files.map((file) => file.entry),
+    );
     expect(incomplete.verdict.code).toBe('unsealed-terms');
     other.stop();
   });

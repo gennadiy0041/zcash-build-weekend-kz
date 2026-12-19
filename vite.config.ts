@@ -1,7 +1,8 @@
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
-const api = `http://127.0.0.1:${process.env['PORT'] ?? '8787'}`;
+const { PORT = '8787' } = loadEnv('development', import.meta.dirname, 'PORT');
+const api = `http://127.0.0.1:${PORT}`;
 
 export default defineConfig({
   root: 'src/web',

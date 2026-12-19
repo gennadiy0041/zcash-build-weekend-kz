@@ -22,9 +22,8 @@ const EXCHANGES: readonly Exchange[] = [
     name: 'Kraken',
     url: 'https://api.kraken.com/0/public/Ticker?pair=ZECUSD',
     read: (body) =>
-      z
-        .object({ result: z.object({ XZECZUSD: z.object({ c: z.tuple([positive]).rest(z.unknown()) }) }) })
-        .parse(body).result.XZECZUSD.c[0],
+      z.object({ result: z.object({ XZECZUSD: z.object({ c: z.tuple([positive]).rest(z.unknown()) }) }) }).parse(body)
+        .result.XZECZUSD.c[0],
   },
   {
     name: 'CoinGecko',

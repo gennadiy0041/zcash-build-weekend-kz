@@ -119,7 +119,7 @@ export class ZcashReader implements ChainReader {
       (output) => output.receivingAccountIds.includes(account.accountId) && output.isChange !== true,
     );
     const raw = transaction?.raw ?? null;
-    const disclosed = raw ? findReceivedOutputs(raw, account.viewingKey) : [];
+    const disclosed = raw ? disclosuresOf(raw, account.viewingKey) : [];
     const outputs = mine.map((output) => {
       const memo = textOf(output);
       const match = disclosed.find((other) => other.value === output.value && memoText(other.memo) === (memo ?? ''));
@@ -159,6 +159,18 @@ export class ZcashReader implements ChainReader {
     const account = this.#accounts.get(key);
     if (!account) throw new Error(`Account ${key} is not watched`);
     return account;
+  }
+}
+
+/**
+ * Delivery proofs for what the account received. Anybody can pay to the address of a round with a
+ * kind of transaction that is newer than this code. Such a record counts, but it has no proof.
+ */
+function disclosuresOf(raw: Uint8Array, viewingKey: string) {
+  try {
+    return findReceivedOutputs(raw, viewingKey);
+  } catch {
+    return [];
   }
 }
 

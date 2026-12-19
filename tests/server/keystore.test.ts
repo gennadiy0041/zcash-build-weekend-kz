@@ -23,13 +23,30 @@ afterEach(() => rm(directory, { recursive: true, force: true }));
 
 describe('key files', () => {
   it('reports what exists', async () => {
-    expect([keystore.hasRegistry(), keystore.hasRegistrySeed(), keystore.hasWallet('relay')]).toEqual([false, false, false]);
+    expect([keystore.hasRegistry(), keystore.hasRegistrySeed(), keystore.hasWallet('relay')]).toEqual([
+      false,
+      false,
+      false,
+    ]);
     await keystore.writeRegistry(registry);
     await keystore.createRegistrySeed(seed);
     await keystore.createWallet('relay', seed);
-    expect([keystore.hasRegistry(), keystore.hasRegistrySeed(), keystore.hasWallet('relay')]).toEqual([true, true, true]);
+    expect([keystore.hasRegistry(), keystore.hasRegistrySeed(), keystore.hasWallet('relay')]).toEqual([
+      true,
+      true,
+      true,
+    ]);
     expect(await keystore.readRegistry()).toEqual(registry);
     expect(await keystore.readWallet('relay')).toEqual(seed);
+  });
+
+  it('remembers used accounts next to the keys, not in the database', () => {
+    const ledger = keystore.openLedger();
+    expect(ledger.isUsed(3)).toBe(false);
+    ledger.markUsed(3);
+    ledger.markUsed(5);
+    const again = new Keystore(directory).openLedger();
+    expect([3, 4, 5].map((index) => again.isUsed(index))).toEqual([true, false, true]);
   });
 
   it('never overwrites a seed', async () => {

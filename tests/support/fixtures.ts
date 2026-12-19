@@ -25,7 +25,9 @@ export const PROPOSAL_CHANGED = 'Total price for the work described above: $19,0
 
 const RECORD_ADDRESS = 'utest1exampleaddress';
 
-export async function makeRound(options: { secret?: number; salt?: number; requirements?: string; deadline?: number } = {}) {
+type RoundOptions = { secret?: number; salt?: number; requirements?: string; deadline?: number; fromHeight?: number };
+
+export async function makeRound(options: RoundOptions = {}) {
   const keys = workspaceKeys(testSecret(options.secret ?? 1));
   const signing = keys.signingFor(RECORD_ADDRESS);
   const manifest: RoundManifest = {
@@ -40,6 +42,7 @@ export async function makeRound(options: { secret?: number; salt?: number; requi
     },
     deadline: options.deadline ?? DEADLINE,
     recordAddress: RECORD_ADDRESS,
+    fromHeight: options.fromHeight ?? 1,
     documents: [await entry('requirements.pdf', options.requirements ?? REQUIREMENTS)],
   };
   const opening: Opening<RoundManifest> = { manifest, salt: testSecret(options.salt ?? 2) };
@@ -53,7 +56,10 @@ export async function makeRound(options: { secret?: number; salt?: number; requi
 
 export type TestRound = Awaited<ReturnType<typeof makeRound>>;
 
-export async function makeBid(round: TestRound, options: { secret?: number; salt?: number; proposal?: string } = {}) {
+export async function makeBid(
+  round: TestRound,
+  options: { secret?: number; salt?: number; proposal?: string; version?: number } = {},
+) {
   const { signing } = supplierKeys(testSecret(options.secret ?? 10));
   const manifest: BidManifest = {
     protocol: PROTOCOL,
@@ -65,7 +71,7 @@ export async function makeBid(round: TestRound, options: { secret?: number; salt
   const opening: Opening<BidManifest> = { manifest, salt: testSecret(options.salt ?? 11) };
   const commitment = commit(opening);
   const memo = signRecord(
-    { kind: 'bid', round: round.commitment, commitment, key: signing.publicKey },
+    { kind: 'bid', version: options.version ?? 1, round: round.commitment, commitment, key: signing.publicKey },
     signing.secretKey,
   );
   return { signing, opening, commitment, memo, receipt: makeBidReceipt(opening, round.opening, memo) };
@@ -88,5 +94,12 @@ export function onChain(memo: string, place: Partial<ChainMemo> = {}): ChainMemo
 }
 
 export function evidence(memos: ChainMemo[], tipHeight = 4_762_100): Evidence {
-  return { network: 'testnet', source: 'live', scope: 'inbox', observedAt: '2026-12-19T12:00:00.000Z', tipHeight, memos };
+  return {
+    network: 'testnet',
+    source: 'live',
+    scope: 'inbox',
+    observedAt: '2026-12-19T12:00:00.000Z',
+    tipHeight,
+    memos,
+  };
 }

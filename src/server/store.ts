@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS rounds (
   deadline INTEGER,
   buyer_key TEXT,
   order_id TEXT,
+  sealed_height INTEGER,               -- block of the buyer's record
   closed_height INTEGER,
   created_at INTEGER NOT NULL
 ) STRICT;
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS invitations (
   wrapped_key TEXT NOT NULL,           -- package key, encrypted with the invitation secret
   vault TEXT NOT NULL,                 -- encrypted for the buyer: supplier name, secret
   supplier_key TEXT,
+  owner_hash TEXT,                     -- SHA-256 of the token of the browser that accepted
   accepted_at INTEGER,
   revoked_at INTEGER,
   created_at INTEGER NOT NULL
@@ -49,6 +51,7 @@ CREATE TABLE IF NOT EXISTS seals (
   commitment TEXT NOT NULL UNIQUE,
   round_id TEXT NOT NULL REFERENCES rounds(id) ON DELETE CASCADE,
   invitation_id TEXT REFERENCES invitations(id) ON DELETE CASCADE,
+  opening_hash TEXT,                   -- SHA-256 of a token that only the receipt yields
   method TEXT NOT NULL CHECK (method IN ('relay', 'wallet')),
   state TEXT NOT NULL CHECK (state IN ('queued', 'sending', 'sent', 'waiting', 'failed')),
   txid TEXT,
@@ -113,6 +116,7 @@ export type RoundRow = {
   deadline: number | null;
   buyer_key: string | null;
   order_id: string | null;
+  sealed_height: number | null;
   closed_height: number | null;
   created_at: number;
 };
@@ -124,6 +128,7 @@ export type InvitationRow = {
   wrapped_key: string;
   vault: string;
   supplier_key: string | null;
+  owner_hash: string | null;
   accepted_at: number | null;
   revoked_at: number | null;
   created_at: number;
@@ -135,6 +140,7 @@ export type SealRow = {
   commitment: string;
   round_id: string;
   invitation_id: string | null;
+  opening_hash: string | null;
   method: 'relay' | 'wallet';
   state: SealState;
   txid: string | null;
@@ -175,7 +181,7 @@ export type PaymentRow = {
 };
 
 const ROUND_COLUMNS =
-  'id, workspace_id, account_index, record_address, from_height, vault, commitment, deadline, buyer_key, order_id, closed_height, created_at';
+  'id, workspace_id, account_index, record_address, from_height, vault, commitment, deadline, buyer_key, order_id, sealed_height, closed_height, created_at';
 
 export class Store {
   readonly #db: DatabaseSync;
@@ -183,7 +189,10 @@ export class Store {
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     this.#db = new DatabaseSync(path);
-    this.#db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+    // Deleted rows are overwritten, because some of them hold things that must really be gone.
+    this.#db.exec(
+      'PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;',
+    );
     this.#db.exec(SCHEMA);
     this.#db.exec('DELETE FROM payments');
   }
@@ -257,6 +266,13 @@ export class Store {
     return this.#get(`SELECT ${ROUND_COLUMNS} FROM rounds WHERE commitment = ?`, commitment);
   }
 
+  roundByAddress(recordAddress: string): RoundRow | null {
+    return this.#get(
+      `SELECT ${ROUND_COLUMNS} FROM rounds WHERE record_address = ? AND commitment IS NOT NULL`,
+      recordAddress,
+    );
+  }
+
   roundsOf(workspaceId: string): RoundRow[] {
     return this.#all(
       `SELECT ${ROUND_COLUMNS} FROM rounds WHERE workspace_id = ? AND commitment IS NOT NULL ORDER BY created_at DESC`,
@@ -284,7 +300,9 @@ export class Store {
   }
 
   package(roundId: string): Uint8Array | null {
-    return this.#get<{ package: Uint8Array | null }>('SELECT package FROM rounds WHERE id = ?', roundId)?.package ?? null;
+    return (
+      this.#get<{ package: Uint8Array | null }>('SELECT package FROM rounds WHERE id = ?', roundId)?.package ?? null
+    );
   }
 
   setVault(roundId: string, vault: string): void {
@@ -306,6 +324,10 @@ export class Store {
     );
   }
 
+  markSealed(roundId: string, height: number): void {
+    this.#run('UPDATE rounds SET sealed_height = ? WHERE id = ? AND sealed_height IS NULL', height, roundId);
+  }
+
   markClosed(roundId: string, height: number): void {
     this.#run('UPDATE rounds SET closed_height = ? WHERE id = ? AND closed_height IS NULL', height, roundId);
   }
@@ -323,7 +345,13 @@ export class Store {
 
   // Invitations ------------------------------------------------------------------------------
 
-  createInvitation(invitation: { id: string; roundId: string; accessHash: string; wrappedKey: string; vault: string }): void {
+  createInvitation(invitation: {
+    id: string;
+    roundId: string;
+    accessHash: string;
+    wrappedKey: string;
+    vault: string;
+  }): void {
     this.#run(
       'INSERT INTO invitations (id, round_id, access_hash, wrapped_key, vault, created_at) VALUES (?, ?, ?, ?, ?, ?)',
       invitation.id,
@@ -352,10 +380,11 @@ export class Store {
   }
 
   /** The first key wins. Returns false when another key already accepted the invitation. */
-  acceptInvitation(id: string, supplierKey: string): boolean {
+  acceptInvitation(id: string, supplierKey: string, ownerHash: string): boolean {
     this.#run(
-      'UPDATE invitations SET supplier_key = ?, accepted_at = ? WHERE id = ? AND supplier_key IS NULL',
+      'UPDATE invitations SET supplier_key = ?, owner_hash = ?, accepted_at = ? WHERE id = ? AND supplier_key IS NULL',
       supplierKey,
+      ownerHash,
       Date.now(),
       id,
     );
@@ -373,16 +402,18 @@ export class Store {
     commitment: string;
     roundId: string;
     invitationId: string | null;
+    openingHash: string | null;
     method: 'relay' | 'wallet';
   }): void {
     const now = Date.now();
     this.#run(
-      `INSERT INTO seals (memo, commitment, round_id, invitation_id, method, state, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO seals (memo, commitment, round_id, invitation_id, opening_hash, method, state, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       seal.memo,
       seal.commitment,
       seal.roundId,
       seal.invitationId,
+      seal.openingHash,
       seal.method,
       seal.method === 'relay' ? 'queued' : 'waiting',
       now,
@@ -419,7 +450,20 @@ export class Store {
     return row?.count ?? 0;
   }
 
-  updateSeal(memo: string, change: { state: SealState; txid?: string | null; problem?: string | null; attempt?: boolean }): void {
+  /**
+   * Whether a later version makes this one useless. One that the supplier wants to pay for, but has
+   * not paid for yet, may never arrive, so it does not count.
+   */
+  hasNewerVersion(seal: SealRow): boolean {
+    const newer = `SELECT 1 FROM seals WHERE invitation_id = ? AND rowid > (SELECT rowid FROM seals WHERE memo = ?)
+       AND (method = 'relay' OR state = 'sent') LIMIT 1`;
+    return this.#get(newer, seal.invitation_id, seal.memo) !== null;
+  }
+
+  updateSeal(
+    memo: string,
+    change: { state: SealState; txid?: string | null; problem?: string | null; attempt?: boolean },
+  ): void {
     this.#run(
       `UPDATE seals SET state = ?, txid = COALESCE(?, txid), problem = ?, attempts = attempts + ?, updated_at = ?
        WHERE memo = ?`,
@@ -446,7 +490,9 @@ export class Store {
     );
   }
 
-  proposal(commitment: string): { commitment: string; invitation_id: string; ciphertext: Uint8Array; created_at: number } | null {
+  proposal(
+    commitment: string,
+  ): { commitment: string; invitation_id: string; ciphertext: Uint8Array; created_at: number } | null {
     return this.#get('SELECT * FROM proposals WHERE commitment = ?', commitment);
   }
 
@@ -516,12 +562,22 @@ export class Store {
 
   /** Takes a paid order once. Returns false when it is unpaid or already used. */
   useOrder(id: string): boolean {
-    return this.#run('UPDATE orders SET used_at = ? WHERE id = ? AND paid_at IS NOT NULL AND used_at IS NULL', Date.now(), id) === 1;
+    return (
+      this.#run(
+        'UPDATE orders SET used_at = ? WHERE id = ? AND paid_at IS NOT NULL AND used_at IS NULL',
+        Date.now(),
+        id,
+      ) === 1
+    );
   }
 
   /** Gives a used order back when the AI service failed, and remembers what the attempt cost us. */
   releaseOrder(id: string, costCents: number): void {
-    this.#run('UPDATE orders SET used_at = NULL, cost_cents = cost_cents + ? WHERE id = ? AND result IS NULL', costCents, id);
+    this.#run(
+      'UPDATE orders SET used_at = NULL, cost_cents = cost_cents + ? WHERE id = ? AND result IS NULL',
+      costCents,
+      id,
+    );
   }
 
   /** A restart ends a running review. The order becomes usable again. */
@@ -533,9 +589,13 @@ export class Store {
     this.#run('UPDATE orders SET result = ?, cost_cents = cost_cents + ? WHERE id = ?', result, costCents, id);
   }
 
-  /** Empties old results. An empty one still says that the review was delivered. */
+  /** Empties old results, also in the log file of SQLite. An empty one still says that the review was delivered. */
   forgetReviews(olderThan: number): void {
-    this.#run("UPDATE orders SET result = '' WHERE product = 'review' AND result IS NOT NULL AND used_at < ?", olderThan);
+    const emptied = this.#run(
+      "UPDATE orders SET result = '' WHERE product = 'review' AND result <> '' AND used_at < ?",
+      olderThan,
+    );
+    if (emptied > 0) this.#db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   }
 
   // Chain cache ------------------------------------------------------------------------------

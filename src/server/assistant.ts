@@ -19,8 +19,14 @@ const TIMEOUT_MS = 150_000;
 const ATTEMPTS_PER_DAY = 3;
 
 const shorten = (value: string, length: number) => (value.length > length ? `${value.slice(0, length - 1)}…` : value);
-const text = (length: number) => z.string().trim().min(1).transform((value) => shorten(value, length));
-const list = <T extends z.ZodType>(item: T, length: number) => z.array(item).transform((items) => items.slice(0, length));
+const text = (length: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .transform((value) => shorten(value, length));
+const list = <T extends z.ZodType>(item: T, length: number) =>
+  z.array(item).transform((items) => items.slice(0, length));
 
 /** What we accept from a model. An answer that is too long is cut, because it was paid for. */
 const reviewSchema = z.object({
@@ -31,7 +37,11 @@ const reviewSchema = z.object({
       kind: z.enum(['ambiguity', 'missing', 'risk']),
       title: text(160),
       detail: text(900),
-      quote: z.string().trim().nullish().transform((value) => (value ? shorten(value, 400) : null)),
+      quote: z
+        .string()
+        .trim()
+        .nullish()
+        .transform((value) => (value ? shorten(value, 400) : null)),
       suggestion: text(900),
     }),
     12,
@@ -58,9 +68,13 @@ const REVIEW_TOOL = {
               severity: z.enum(['high', 'medium', 'low']),
               kind: z.enum(['ambiguity', 'missing', 'risk']),
               title: z.string().describe('Under 12 words'),
-              detail: z.string().describe('One or two short sentences: why suppliers would price or read this differently'),
+              detail: z
+                .string()
+                .describe('One or two short sentences: why suppliers would price or read this differently'),
               quote: z.string().describe('Exact words from the document, or an empty string when something is missing'),
-              suggestion: z.string().describe('Short replacement wording that the buyer can paste, at most three sentences'),
+              suggestion: z
+                .string()
+                .describe('Short replacement wording that the buyer can paste, at most three sentences'),
             }),
           )
           .describe('At most 6, most important first'),
@@ -97,11 +111,15 @@ export interface Assistant {
 export class WastedCall extends Problem {
   readonly costCents: number;
 
-  constructor(costCents: number) {
-    super(502, 'assistant-unreadable', 'The AI answer could not be used. You can try again at no cost.');
+  constructor(costCents: number, { code, message }: Pick<Problem, 'code' | 'message'> = UNREADABLE) {
+    super(502, code, message);
     this.costCents = costCents;
   }
 }
+const UNREADABLE = {
+  code: 'assistant-unreadable',
+  message: 'The AI answer could not be used. You can try again at no cost.',
+};
 
 /** Calls a model through Overpay. Each call holds a fixed ceiling and is charged what it used. */
 export class OverpayAssistant implements Assistant {
@@ -117,6 +135,7 @@ export class OverpayAssistant implements Assistant {
   }
 
   async review(text: string): Promise<{ review: Review; costCents: number; model: string }> {
+    let placed = false;
     try {
       const paid = await this.#client.placeAndPay({
         listingId: INFERENCE_LISTING,
@@ -133,11 +152,16 @@ export class OverpayAssistant implements Assistant {
         authorizationCents: this.maxCents,
         clientSessionId: 'qalyp-proof-review',
       });
+      placed = true;
       const { state, order } = await this.#client.wait(paid.orderId, { timeoutMs: TIMEOUT_MS }).wait();
-      if (state !== 'done' || order.fulfillment_status !== 'delivered') {
-        throw new Problem(502, 'assistant-failed', 'The AI service did not finish. You can try again at no cost.');
-      }
+      const unfinished = new Problem(
+        502,
+        'assistant-failed',
+        'The AI service did not finish. You can try again at no cost.',
+      );
+      if (state !== 'done') throw unfinished;
       const costCents = Number(order.captured_cents ?? 0);
+      if (order.fulfillment_status !== 'delivered') throw new WastedCall(costCents, unfinished);
       try {
         const delivered = deliveredSchema.parse(JSON.parse(order.delivered_content ?? ''));
         return { review: readReview(delivered), costCents, model: delivered.model ?? this.model };
@@ -145,7 +169,9 @@ export class OverpayAssistant implements Assistant {
         throw new WastedCall(costCents);
       }
     } catch (error) {
-      throw explain(error);
+      const problem = explain(error);
+      // The order was placed, but its price is unknown. Books that are too high beat books that are too low.
+      throw placed && !(problem instanceof WastedCall) ? new WastedCall(this.maxCents, problem) : problem;
     }
   }
 }
@@ -188,18 +214,26 @@ export function normaliseWeights(checklist: Review['checklist']): Review['checkl
   return scaled;
 }
 
-function explain(error: unknown): Error {
+function explain(error: unknown): Problem {
   if (error instanceof Problem) return error;
   if (error instanceof ApiError) {
     if (error.insufficientCredits || error.spendLimitReached || error.code === 'no_credits') {
-      return new Problem(503, 'assistant-out-of-credits', 'The AI budget of this server is used up. Your payment is still valid.');
+      return new Problem(
+        503,
+        'assistant-out-of-credits',
+        'The AI budget of this server is used up. Your payment is still valid.',
+      );
     }
     return new Problem(502, 'assistant-failed', 'The AI service refused the request. You can try again at no cost.');
   }
   if (error instanceof TransportError) {
     return new Problem(502, 'assistant-unreachable', 'The AI service cannot be reached. You can try again at no cost.');
   }
-  return new Problem(502, 'assistant-failed', 'The AI service did not answer as expected. You can try again at no cost.');
+  return new Problem(
+    502,
+    'assistant-failed',
+    'The AI service did not answer as expected. You can try again at no cost.',
+  );
 }
 
 export const assistantOff: Assistant = {
@@ -226,6 +260,11 @@ export class Reviews {
     this.#store.releaseInterruptedReviews();
   }
 
+  /** Deletes answers that are older than a day. The server calls this regularly. */
+  forgetOld(now = Date.now()): void {
+    this.#store.forgetReviews(now - DAY_MS);
+  }
+
   start(workspaceId: string, orderId: string, text: string): ReviewResponse {
     if (!this.#assistant.available) {
       throw new Problem(503, 'assistant-off', 'The assistant is not set up on this server.');
@@ -233,7 +272,11 @@ export class Reviews {
     const order = this.#own(workspaceId, orderId);
     if (order.result || this.#attempts.get(orderId)?.status === 'running') return this.get(workspaceId, orderId);
     if (order.paid_at !== null && !this.#limit.allow(orderId)) {
-      throw new Problem(429, 'too-many-attempts', 'This review failed several times today. Your payment stays valid, try again tomorrow.');
+      throw new Problem(
+        429,
+        'too-many-attempts',
+        'This review failed several times today. Your payment stays valid, try again tomorrow.',
+      );
     }
     if (!this.#store.useOrder(orderId)) {
       throw new Problem(402, 'order-not-paid', 'This review is not paid yet or was already used.');
@@ -244,17 +287,22 @@ export class Reviews {
   }
 
   get(workspaceId: string, orderId: string): ReviewResponse {
-    this.#store.forgetReviews(Date.now() - DAY_MS);
+    this.forgetOld();
     const order = this.#own(workspaceId, orderId);
     const attempt = this.#attempts.get(orderId);
     const stored = order.result ? (JSON.parse(order.result) as { review: Review; model: string }) : null;
-    if (!stored && !attempt) throw notFound('The review');
+    // An emptied result was delivered long ago. An order without one was interrupted by a restart.
+    if (order.result === '' || order.paid_at === null) throw notFound('The review');
+    const { status, problem } = attempt ?? {
+      status: 'failed',
+      problem: 'The review was interrupted. You can try again at no cost.',
+    };
     return {
       orderId,
-      status: stored ? 'done' : attempt!.status,
+      status: stored ? 'done' : status,
       review: stored?.review ?? null,
       model: stored?.model ?? null,
-      problem: stored ? null : attempt!.problem,
+      problem: stored ? null : problem,
       costCents: order.cost_cents,
       listCents: order.list_cents,
     };

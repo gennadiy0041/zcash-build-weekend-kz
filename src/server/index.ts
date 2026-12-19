@@ -6,15 +6,18 @@ import { assistantOff, OverpayAssistant, Reviews } from './assistant.ts';
 import { Billing } from './billing.ts';
 import { readRound } from './chain/audit.ts';
 import { ZcashReader } from './chain/reader.ts';
+import type { ChainReader } from './chain/reader.ts';
 import { SpendingWallet } from './chain/spending-wallet.ts';
 import { assertExpectedChain, connect } from './chain/wallets.ts';
 import { loadConfig } from './config.ts';
 import { Demo } from './demo.ts';
 import { Keystore } from './keystore.ts';
+import { lazily } from './lazily.ts';
 import { consoleLogger as log } from './logger.ts';
 import { BILLING_ACCOUNT, Monitor } from './monitor.ts';
 import { ExchangeRates } from './rates.ts';
 import { Relay } from './relay.ts';
+import type { Payer } from './relay.ts';
 import { Rounds } from './rounds.ts';
 import { Store } from './store.ts';
 
@@ -27,33 +30,38 @@ if (!keystore.hasRegistry()) {
 }
 
 const registry = await keystore.readRegistry();
-const light = await connect(config.lightwalletdUrl, config.network);
-await assertExpectedChain(light);
-
 const store = new Store(join(config.dataDir, 'qalyp.db'));
-const reader = await ZcashReader.open(light);
+// Nothing here waits for the network. While it is down, the pages and the saved sample round work,
+// and everything else follows as soon as the light wallet server answers.
+const light = await connect(config.lightwalletdUrl, config.network);
+const reader = lazily<ChainReader>(async () => {
+  await assertExpectedChain(light);
+  return ZcashReader.open(light);
+});
 const monitor = new Monitor({ reader, store, log });
 const billing = new Billing({ enabled: config.billing, store, monitor, rates: new ExchangeRates({ log }), log });
 const payer = keystore.hasWallet('relay')
-  ? await SpendingWallet.open(light, await keystore.readWallet('relay'))
+  ? lazily<Payer>(async () => SpendingWallet.open(light, await keystore.readWallet('relay')))
   : null;
 const relay = new Relay({ payer, dailyRecords: config.relayDailyRecords, store, monitor, log });
-const rounds = new Rounds({ store, monitor, relay, reader, registry, billing, log });
+const rounds = new Rounds({ store, monitor, relay, reader, registry, ledger: keystore.openLedger(), billing });
 const assistant = config.overpay ? new OverpayAssistant(config.overpay) : assistantOff;
 const reviews = new Reviews({ store, assistant, log });
 
 if (config.billing) {
-  await monitor.watch({ key: BILLING_ACCOUNT, viewingKey: registry.billing, fromHeight: registry.birthday });
+  monitor.follow({ key: BILLING_ACCOUNT, viewingKey: registry.billing, fromHeight: registry.birthday });
 }
-await rounds.resume();
+rounds.resume();
 monitor.onRead(() => billing.onRead());
 monitor.onRead(() => rounds.onRead());
 monitor.onRead(() => void relay.work());
 monitor.start();
+reviews.forgetOld();
+setInterval(() => reviews.forgetOld(), 10 * 60 * 1000).unref();
 
 const repository = resolve(import.meta.dirname, '../..');
 const samples = join(repository, 'demo');
-const demo = Demo.open(samples, { read: (auditKey, lastBlock) => readRound(light, auditKey, lastBlock), log });
+const demo = openDemo();
 void demo?.refresh();
 
 const built = join(repository, 'dist/web');
@@ -80,6 +88,16 @@ const server = serve({ fetch: app.fetch, port: config.port, hostname: config.hos
   if (!webRoot) log.info('The web application is not built. Use "npm start", or "npm run dev" for development.');
   if (!config.overpay) log.info('OVERPAY_TOKEN is not set, so the requirements review is switched off.');
 });
+
+/** The sample round is an extra. Damaged files in its folder must not stop the server. */
+function openDemo(): Demo | null {
+  try {
+    return Demo.open(samples, { read: (...round) => readRound(light, ...round), log });
+  } catch (error) {
+    log.warn('The sample round in demo/round cannot be read, so the demonstration is switched off', error);
+    return null;
+  }
+}
 
 let stopping = false;
 async function stop(): Promise<void> {

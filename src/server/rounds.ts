@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { parseMemo } from '../protocol/memo.ts';
+import { parseMemo, versionOf } from '../protocol/memo.ts';
 import { deliveryProofSchema } from '../protocol/receipt.ts';
-import type { AuditKey, DeliveryProof } from '../protocol/receipt.ts';
+import type { DeliveryProof } from '../protocol/receipt.ts';
 import { confirmations, readInbox, SETTLED_CONFIRMATIONS } from '../protocol/records.ts';
 import type { ChainMemo, Evidence, Inbox } from '../protocol/records.ts';
 import { paymentUri } from '../protocol/zip321.ts';
@@ -11,17 +11,17 @@ import type {
   InvitationView,
   Phase,
   RoundDetail,
+  RoundDraft,
   RoundSummary,
   SealView,
 } from '../shared/api.ts';
 import type { Billing } from './billing.ts';
 import type { ChainReader } from './chain/reader.ts';
-import type { Registry } from './keystore.ts';
-import type { Logger } from './logger.ts';
+import type { AccountLedger, Registry } from './keystore.ts';
 import { roundAccount } from './monitor.ts';
 import type { Monitor } from './monitor.ts';
 import { notFound, Problem } from './problem.ts';
-import { RECORD_ZATOSHIS } from './relay.ts';
+import { RECORD_ZATOSHIS, REPLACED } from './relay.ts';
 import type { Relay } from './relay.ts';
 import type { InvitationRow, PaymentRow, RoundRow, SealRow, Store } from './store.ts';
 
@@ -31,6 +31,9 @@ export const PAID_INVITATIONS = 10;
 const MAX_SEALS_PER_INVITATION = 10;
 const MIN_LEAD_SECONDS = 2 * 60;
 const MAX_LEAD_SECONDS = 400 * 24 * 60 * 60;
+/** After this time in the queue a party is offered to pay for the record itself. */
+const SLOW_RELAY_MS = 90_000;
+const SLOW_RELAY = 'Our relay has not sent this record yet. It keeps trying until the deadline.';
 /** Each draft reserves a round account, so abandoned ones are given up quickly. */
 const DRAFT_MS = 15 * 60 * 1000;
 const MAX_DRAFTS = 16;
@@ -46,8 +49,8 @@ type Dependencies = {
   relay: Relay;
   reader: ChainReader;
   registry: Registry;
+  ledger: AccountLedger;
   billing: Billing;
-  log: Logger;
   now?: () => number;
 };
 
@@ -58,8 +61,8 @@ export class Rounds {
   readonly #relay: Relay;
   readonly #reader: ChainReader;
   readonly #registry: Registry;
+  readonly #ledger: AccountLedger;
   readonly #billing: Billing;
-  readonly #log: Logger;
   readonly #now: () => number;
 
   constructor(dependencies: Dependencies) {
@@ -68,42 +71,45 @@ export class Rounds {
     this.#relay = dependencies.relay;
     this.#reader = dependencies.reader;
     this.#registry = dependencies.registry;
+    this.#ledger = dependencies.ledger;
     this.#billing = dependencies.billing;
-    this.#log = dependencies.log;
     this.#now = dependencies.now ?? (() => Math.floor(Date.now() / 1000));
   }
 
-  /**
-   * Watches every published round: all of them after a restart, and later the ones that could not
-   * be added because the network failed at that moment.
-   */
-  async resume(): Promise<void> {
-    for (const round of this.#store.sealedRounds()) {
-      if (this.#monitor.isWatching(roundAccount(round.id))) continue;
-      const { viewingKey, fromHeight } = this.#auditKey(round);
-      try {
-        await this.#monitor.watch({ key: roundAccount(round.id), viewingKey, fromHeight });
-      } catch (error) {
-        this.#log.warn('A round cannot be watched yet, it will be tried again', error);
-      }
-    }
+  /** Follows all published rounds again after a restart. */
+  resume(): void {
+    for (const round of this.#store.sealedRounds()) this.#follow(round);
+  }
+
+  #follow(round: RoundRow): void {
+    this.#monitor.follow({
+      key: roundAccount(round.id),
+      viewingKey: this.#auditKey(round),
+      fromHeight: round.from_height,
+      // A delivery proof shows the record address only, so records at other addresses cannot count.
+      onlyAddress: round.record_address,
+    });
   }
 
   /** Called after each read of the chain. */
-  async onRead(): Promise<void> {
-    await this.resume();
+  onRead(): void {
     const { clock } = this.#monitor;
     if (!clock) return;
     for (const round of this.#published(this.#store.sealedRounds())) {
+      if (round.sealed_height === null) {
+        // With a foreign round at its address this one can never be verified, so nobody is let in.
+        const { roundRecord, foreignRound } = this.#inbox(round);
+        if (roundRecord?.height && !foreignRound) this.#store.markSealed(round.id, roundRecord.height);
+      }
       if (this.#phase(round) !== 'closed') continue;
       if (round.closed_height === null) this.#store.markClosed(round.id, clock.height);
-      this.#dropUnneededProposals(round);
+      this.#deleteReplacedProposals(round);
     }
   }
 
   // Buyer ------------------------------------------------------------------------------------
 
-  async createDraft(workspaceId: string): Promise<{ id: string; recordAddress: string }> {
+  async createDraft(workspaceId: string): Promise<RoundDraft> {
     const { clock } = this.#monitor;
     if (!clock) {
       throw new Problem(503, 'chain-unavailable', 'Zcash testnet cannot be read right now. Try again in a minute.');
@@ -111,23 +117,18 @@ export class Rounds {
     this.#store.ensureWorkspace(workspaceId);
     this.#store.deleteDrafts(Date.now() - DRAFT_MS, MAX_DRAFTS - 1);
     const used = this.#store.usedAccounts();
-    const account = this.#registry.rounds.find(({ index }) => !used.has(index));
+    const account = this.#registry.rounds.find(({ index }) => !used.has(index) && !this.#ledger.isUsed(index));
     if (!account) {
       throw new Problem(503, 'no-accounts', 'This server has no unused round accounts left.');
     }
     const id = newId();
+    // A short reorganisation must not move the first record before the start of the scan.
+    const fromHeight = Math.max(1, clock.height - 10);
     // Reserve the account before the first await, so two requests cannot get the same one.
-    this.#store.createRound({
-      id,
-      workspaceId,
-      accountIndex: account.index,
-      recordAddress: '',
-      // A short reorganisation must not move the first record before the start of the scan.
-      fromHeight: Math.max(1, clock.height - 10),
-    });
+    this.#store.createRound({ id, workspaceId, accountIndex: account.index, recordAddress: '', fromHeight });
     const recordAddress = await this.#reader.addressOf(account.ufvk);
     this.#store.setRecordAddress(id, recordAddress);
-    return { id, recordAddress };
+    return { id, recordAddress, fromHeight };
   }
 
   putPackage(workspaceId: string, roundId: string, ciphertext: Uint8Array): void {
@@ -138,11 +139,11 @@ export class Rounds {
     this.#store.setPackage(roundId, ciphertext);
   }
 
-  async publish(
+  publish(
     workspaceId: string,
     roundId: string,
     input: { memo: string; vault: string; method: 'relay' | 'wallet'; orderId: string | null },
-  ): Promise<RoundDetail> {
+  ): RoundDetail {
     const round = this.#own(workspaceId, roundId);
     if (round.commitment) {
       // The same request again, for example after a lost response.
@@ -169,6 +170,7 @@ export class Rounds {
     }
     this.#requireRelay(input.method);
 
+    this.#ledger.markUsed(round.account_index);
     this.#store.transaction(() => {
       const orderId = this.#billing.takeRound(workspaceId, input.orderId);
       this.#store.publishRound(roundId, {
@@ -183,11 +185,11 @@ export class Rounds {
         commitment: record.commitment,
         roundId,
         invitationId: null,
+        openingHash: null,
         method: input.method,
       });
     });
-    // From here on the round exists, so a network problem must not look like a failed request.
-    await this.resume();
+    this.#follow(round);
     void this.#relay.work();
     return this.detail(workspaceId, roundId);
   }
@@ -209,6 +211,7 @@ export class Rounds {
     const invitations = this.#store.invitationsOf(round.id);
     const proposals = this.#store.proposalsOfRound(round.id);
     const closed = this.#phase(round) === 'closed';
+    const read = this.#isRead(round);
     return {
       ...this.#summary(round),
       recordAddress: round.record_address,
@@ -230,9 +233,8 @@ export class Rounds {
             .filter((proposal) => this.#store.sealByCommitment(proposal.commitment) !== null)
             .map((proposal) => ({
               commitment: proposal.commitment,
-              size: proposal.size,
               receivedAt: proposal.created_at,
-              released: closed && proposal.commitment === effective,
+              released: closed && read && proposal.commitment === effective,
             })),
         };
       }),
@@ -252,8 +254,8 @@ export class Rounds {
     this.#store.setVault(roundId, vault);
   }
 
-  auditKey(workspaceId: string, roundId: string): AuditKey {
-    return this.#auditKey(this.#ownPublished(workspaceId, roundId));
+  auditKey(workspaceId: string, roundId: string): { viewingKey: string } {
+    return { viewingKey: this.#auditKey(this.#ownPublished(workspaceId, roundId)) };
   }
 
   invite(
@@ -287,6 +289,9 @@ export class Rounds {
       throw new Problem(409, 'already-sealed', 'This supplier has already sealed a bid. It stays on record.');
     }
     this.#store.revokeInvitation(invitationId);
+    for (const proposal of this.#store.proposalsOfRound(roundId)) {
+      if (proposal.invitation_id === invitationId) this.#store.deleteProposal(proposal.commitment);
+    }
   }
 
   /** Hands the encrypted proposal to the buyer, but only for the bid that counts in a closed round. */
@@ -298,6 +303,7 @@ export class Rounds {
     if (this.#phase(round) !== 'closed') {
       throw new Problem(403, 'round-open', 'Proposals are released when the round has closed.');
     }
+    this.#requireRead(round);
     if (this.#effective(this.#inbox(round), invitation) !== commitment) {
       throw new Problem(403, 'not-effective', 'Only the latest proposal sealed before the deadline is released.');
     }
@@ -306,56 +312,69 @@ export class Rounds {
 
   // Supplier ---------------------------------------------------------------------------------
 
-  invitation(invitation: InvitationRow): InvitationDetail {
-    const round = this.#roundOf(invitation);
+  /**
+   * The page of an invitation. The buyer wrote the link and could open it too, so everything about
+   * the bids is shown only to the browser that accepted the invitation.
+   */
+  invitation(invitation: InvitationRow, owner: string): InvitationDetail {
+    const round = this.#sealedRoundOf(invitation);
     const phase = this.#phase(round);
+    const own = isOwner(invitation, owner);
+    const seals = own ? this.#store.sealsOfInvitation(invitation.id) : [];
+    const proposals = own ? this.#store.proposalsOfRound(round.id) : [];
     return {
       id: invitation.id,
       phase,
+      read: this.#isRead(round),
       settled: this.#settled(round, this.#inbox(round)),
       deadline: round.deadline,
       commitment: round.commitment,
       recordAddress: round.record_address,
+      fromHeight: round.from_height,
       buyerKey: round.buyer_key,
       wrappedKey: invitation.wrapped_key,
       supplierKey: invitation.supplier_key,
       roundSeal: this.#sealView(round, this.#roundSeal(round)),
-      seals: this.#store.sealsOfInvitation(invitation.id).map((seal) => this.#sealView(round, seal)),
-      proposals: this.#store
-        .proposalsOfRound(round.id)
+      seals: seals.map((seal) => this.#sealView(round, seal)),
+      proposals: proposals
         .filter((proposal) => proposal.invitation_id === invitation.id)
         .map((proposal) => ({ commitment: proposal.commitment, receivedAt: proposal.created_at })),
-      evidence: this.#evidence(round, invitation.supplier_key ?? ''),
-      auditKey: phase === 'closed' ? this.#auditKey(round) : null,
+      evidence: this.#evidence(round, own ? (invitation.supplier_key ?? '') : ''),
+      auditKey: own && phase === 'closed' ? this.#auditKey(round) : null,
     };
   }
 
   invitationPackage(invitation: InvitationRow): Uint8Array {
+    this.#sealedRoundOf(invitation);
     return this.#store.package(invitation.round_id) ?? raise(notFound('The round package'));
   }
 
-  accept(invitation: InvitationRow, supplierKey: string): void {
-    const round = this.#roundOf(invitation);
-    if (invitation.supplier_key === supplierKey) return;
+  accept(invitation: InvitationRow, owner: string, supplierKey: string): void {
+    const round = this.#sealedRoundOf(invitation);
+    if (invitation.supplier_key === supplierKey && isOwner(invitation, owner)) return;
     if (this.#phase(round) !== 'open') {
       throw new Problem(409, 'round-closed', 'The deadline of this round has passed.');
     }
     if (supplierKey === round.buyer_key) {
       throw new Problem(422, 'same-key', 'The buyer cannot accept an invitation to the same round.');
     }
-    if (!this.#store.acceptInvitation(invitation.id, supplierKey)) {
+    if (invitation.supplier_key !== null || !this.#store.acceptInvitation(invitation.id, supplierKey, owner)) {
       throw new Problem(409, 'already-accepted', 'This invitation was already accepted in another browser.');
     }
   }
 
   /**
    * Stores an encrypted proposal. While the round is open the supplier leaves it here before
-   * sealing. After closing, a supplier who kept the file can open the bid that counts.
+   * sealing. After closing, a supplier who kept the file can open the bid that counts, also in
+   * another browser with the receipt. The first delivery stays: what the buyer can already read
+   * must not be replaced by something else.
    */
-  putProposal(invitation: InvitationRow, commitment: string, ciphertext: Uint8Array): void {
-    const round = this.#roundOf(invitation);
+  putProposal(invitation: InvitationRow, owner: string, commitment: string, ciphertext: Uint8Array): void {
+    const round = this.#sealedRoundOf(invitation);
     const phase = this.#phase(round);
     const seal = this.#store.sealByCommitment(commitment);
+    const hasReceipt = phase === 'closed' && seal !== null && seal.opening_hash === owner;
+    if (!hasReceipt) requireOwner(invitation, owner);
     if (seal && seal.invitation_id !== invitation.id) throw notFound('The bid');
     if (phase === 'open') {
       if (seal) throw new Problem(409, 'already-sealed', 'This bid is already sealed.');
@@ -365,17 +384,23 @@ export class Rounds {
       }
     } else if (phase === 'closing') {
       throw new Problem(409, 'round-closing', 'The round is closing. Open your bid in a few minutes.');
-    } else if (this.#effective(this.#inbox(round), invitation) !== commitment) {
-      throw new Problem(409, 'not-effective', 'Only your latest bid sealed before the deadline can be opened.');
+    } else {
+      this.#requireRead(round);
+      if (this.#effective(this.#inbox(round), invitation) !== commitment) {
+        throw new Problem(409, 'not-effective', 'Only your latest bid sealed before the deadline can be opened.');
+      }
+      if (this.#store.proposal(commitment)) return;
     }
     this.#store.putProposal({ commitment, invitationId: invitation.id, ciphertext });
   }
 
   sealBid(
     invitation: InvitationRow,
-    input: { memo: string; method: 'relay' | 'wallet'; automatic: boolean },
+    owner: string,
+    input: { memo: string; openingHash: string; method: 'relay' | 'wallet'; automatic: boolean },
   ): SealView {
-    const round = this.#roundOf(invitation);
+    const round = this.#sealedRoundOf(invitation);
+    requireOwner(invitation, owner);
     const existing = this.#store.seal(input.memo);
     if (existing?.invitation_id === invitation.id) return this.#sealView(round, existing);
     if (this.#phase(round) !== 'open') {
@@ -395,19 +420,37 @@ export class Rounds {
     if (existing || this.#store.sealByCommitment(record.commitment)) {
       throw new Problem(409, 'duplicate', 'This bid was already sealed.');
     }
-    if (this.#store.sealsOfInvitation(invitation.id).length >= MAX_SEALS_PER_INVITATION) {
+    const earlier = this.#store.sealsOfInvitation(invitation.id);
+    if (earlier.some((seal) => versionOf(seal.memo) >= record.version)) {
+      throw new Problem(
+        409,
+        'version-used',
+        'You sealed another version in the meantime. Reload the page and seal this one again.',
+      );
+    }
+    if (earlier.length >= MAX_SEALS_PER_INVITATION) {
       throw new Problem(409, 'seal-limit', `One supplier can seal ${MAX_SEALS_PER_INVITATION} versions in a round.`);
     }
     if (input.automatic && this.#store.proposal(record.commitment)?.invitation_id !== invitation.id) {
       throw new Problem(409, 'no-proposal', 'Upload the encrypted proposal before sealing.');
     }
     this.#requireRelay(input.method);
-    this.#store.createSeal({
-      memo: input.memo,
-      commitment: record.commitment,
-      roundId: round.id,
-      invitationId: invitation.id,
-      method: input.method,
+    this.#store.transaction(() => {
+      // Only the highest version counts, so there is no use in paying for an older one or storing it.
+      // But a version that the supplier wants to pay for may never arrive. The older one then counts.
+      for (const { memo, state, commitment } of earlier) {
+        if (state !== 'waiting' && !(state === 'queued' && input.method === 'relay')) continue;
+        this.#store.updateSeal(memo, { state: 'failed', problem: REPLACED });
+        this.#store.deleteProposal(commitment);
+      }
+      this.#store.createSeal({
+        memo: input.memo,
+        commitment: record.commitment,
+        roundId: round.id,
+        invitationId: invitation.id,
+        openingHash: input.openingHash,
+        method: input.method,
+      });
     });
     void this.#relay.work();
     return this.#sealView(round, this.#store.seal(input.memo)!);
@@ -417,16 +460,20 @@ export class Rounds {
 
   /**
    * Evidence for one record. A memo contains two random-looking 256-bit values, so only someone
-   * who holds the receipt, or the round's viewing key, can ask for it.
+   * who holds the receipt, or the round's viewing key, can ask for it. An invented round can name
+   * the address of a real one. Then the records at that address show which round was there first.
    */
-  evidenceFor(memo: string): EvidenceResponse {
+  evidenceFor(memo: string, recordAddress: string): EvidenceResponse {
     const parsed = parseMemo(memo);
     if (!parsed.ok) throw new Problem(422, 'invalid-record', 'This is not a valid record.');
     const { record } = parsed;
-    const round = this.#store.roundByCommitment(record.kind === 'round' ? record.commitment : record.round);
-    if (!round || !isPublished(round) || !this.#monitor.isWatching(roundAccount(round.id))) {
+    const round =
+      this.#store.roundByCommitment(record.kind === 'round' ? record.commitment : record.round) ??
+      this.#store.roundByAddress(recordAddress);
+    if (!round || !isPublished(round)) {
       throw new Problem(404, 'unknown-round', 'This server does not follow that round.');
     }
+    this.#requireRead(round);
     const invited =
       record.kind === 'round'
         ? record.key === round.buyer_key
@@ -445,10 +492,10 @@ export class Rounds {
 
   // Helpers ----------------------------------------------------------------------------------
 
-  #auditKey(round: RoundRow): AuditKey {
+  #auditKey(round: RoundRow): string {
     const account = this.#registry.rounds.find(({ index }) => index === round.account_index);
     if (!account) throw new Error('The registry has no key for a stored round');
-    return { viewingKey: account.ufvk, fromHeight: round.from_height };
+    return account.ufvk;
   }
 
   #own(workspaceId: string, roundId: string): RoundRow {
@@ -463,10 +510,22 @@ export class Rounds {
     return round;
   }
 
-  #roundOf(invitation: InvitationRow): LiveRound {
+  /**
+   * The round of an invitation. Suppliers learn nothing about it, above all not its address,
+   * before the buyer's record is in a block. So nobody can put another round there first.
+   */
+  #sealedRoundOf(invitation: InvitationRow): LiveRound {
     const round = this.#store.round(invitation.round_id);
     if (!round || !isPublished(round)) throw notFound('The round');
-    return round;
+    if (round.sealed_height !== null) return round;
+    if (this.#phase(round) !== 'open') {
+      throw new Problem(
+        409,
+        'never-sealed',
+        'The buyer’s record did not reach Zcash before the deadline, so this round did not take place.',
+      );
+    }
+    throw new Problem(409, 'not-sealed-yet', 'The buyer’s record is not in a block yet. This usually takes a minute.');
   }
 
   #published(rounds: RoundRow[]): LiveRound[] {
@@ -497,14 +556,34 @@ export class Rounds {
     return this.#store.payments(roundAccount(round.id));
   }
 
-  /** All records of the round, or only those that concern one supplier key. */
+  /**
+   * Whether everything that matters was read from the chain. After a restart, or when the light
+   * wallet server is behind, a missing record means nothing.
+   */
+  #isRead(round: RoundRow): boolean {
+    const { clock } = this.#monitor;
+    return (
+      clock !== null && this.#monitor.hasRead(roundAccount(round.id)) && clock.height >= (round.closed_height ?? 0)
+    );
+  }
+
+  #requireRead(round: RoundRow): void {
+    if (this.#isRead(round)) return;
+    throw new Problem(503, 'chain-behind', 'This server is still reading the round from Zcash. Try again in a minute.');
+  }
+
+  /**
+   * All records of the round, or only those that concern one supplier key. A bid that is in no
+   * block yet is shown to its supplier only: a buyer could send a signed record a second time.
+   */
   #evidence(round: LiveRound, onlyKey?: string): Evidence {
     const { clock, lastRead } = this.#monitor;
     const onChain = this.#payments(round).filter((payment) => payment.memo !== null);
     const known = new Set(onChain.map((payment) => payment.memo));
     const unmined = this.#store
       .sealsOfRound(round.id)
-      .filter((seal) => seal.state === 'sent' && seal.txid && !known.has(seal.memo));
+      .filter((seal) => seal.state === 'sent' && seal.txid && !known.has(seal.memo))
+      .filter((seal) => seal.invitation_id === null || onlyKey !== undefined);
     const memos: ChainMemo[] = [
       ...onChain.map((payment) => ({
         txid: payment.txid,
@@ -534,8 +613,8 @@ export class Rounds {
   }
 
   #inbox(round: LiveRound): Inbox {
-    const { commitment, deadline, buyer_key: buyerKey } = round;
-    return readInbox(this.#evidence(round), { commitment, deadline, buyerKey });
+    const { commitment, deadline, buyer_key: buyerKey, from_height: fromHeight } = round;
+    return readInbox(this.#evidence(round), { commitment, deadline, buyerKey, fromHeight });
   }
 
   /** Commitment of the bid that counts for an invitation, or `null`. */
@@ -553,21 +632,26 @@ export class Rounds {
     const onTime = [...inbox.bids.values()].flat().filter((bid) => bid.standing !== 'late');
     return (
       this.#phase(round) === 'closed' &&
+      this.#isRead(round) &&
       onTime.every((bid) => confirmations(bid.height, tip) >= SETTLED_CONFIRMATIONS)
     );
   }
 
-  /** Replaced and late versions are never shown to the buyer, so their ciphertext is deleted. */
-  #dropUnneededProposals(round: LiveRound): void {
+  /**
+   * Replaced and late versions are never shown to the buyer, so their ciphertext is deleted. Only
+   * records on the chain can prove that. A missing record alone is no reason to delete.
+   */
+  #deleteReplacedProposals(round: LiveRound): void {
     const proposals = this.#store.proposalsOfRound(round.id);
     if (proposals.length === 0) return;
     const inbox = this.#inbox(round);
     if (!this.#settled(round, inbox)) return;
-    for (const proposal of proposals) {
-      const invitation = this.#store.invitation(proposal.invitation_id);
-      if (invitation && this.#effective(inbox, invitation) !== proposal.commitment) {
-        this.#store.deleteProposal(proposal.commitment);
-      }
+    const bids = [...inbox.bids.values()].flat();
+    for (const { commitment, invitation_id: id } of proposals) {
+      const invitation = this.#store.invitation(id);
+      const counts = invitation && this.#effective(inbox, invitation);
+      const late = bids.some((bid) => bid.record.commitment === commitment && bid.standing === 'late');
+      if (late || (counts && counts !== commitment)) this.#store.deleteProposal(commitment);
     }
   }
 
@@ -582,6 +666,7 @@ export class Rounds {
       commitment: round.commitment,
       deadline: round.deadline,
       phase: this.#phase(round),
+      read: this.#isRead(round),
       seal: this.#sealView(round, this.#roundSeal(round)),
       createdAt: round.created_at,
     };
@@ -590,13 +675,15 @@ export class Rounds {
   #sealView(round: LiveRound, seal: SealRow): SealView {
     const payment = this.#payments(round).find((candidate) => candidate.memo === seal.memo);
     const tip = this.#monitor.clock?.height ?? 0;
+    const slow = seal.state === 'queued' && Date.now() - seal.created_at > SLOW_RELAY_MS;
+    const problem = payment ? null : (seal.problem ?? (slow ? SLOW_RELAY : null));
     return {
       memo: seal.memo,
       commitment: seal.commitment,
       progress: payment?.height ? 'recorded' : seal.state,
-      problem: payment ? null : seal.problem,
+      problem,
       payment:
-        !payment && (seal.method === 'wallet' || seal.problem !== null)
+        !payment && problem !== REPLACED && (seal.method === 'wallet' || problem !== null)
           ? {
               uri: paymentUri({ address: round.record_address, amount: RECORD_ZATOSHIS, memo: seal.memo }),
               address: round.record_address,
@@ -614,6 +701,14 @@ export class Rounds {
 
 const isPublished = (round: RoundRow): round is LiveRound =>
   round.commitment !== null && round.deadline !== null && round.buyer_key !== null && round.vault !== null;
+
+const isOwner = (invitation: InvitationRow, owner: string): boolean =>
+  invitation.owner_hash === null || invitation.owner_hash === owner;
+
+function requireOwner(invitation: InvitationRow, owner: string): void {
+  if (isOwner(invitation, owner)) return;
+  throw new Problem(403, 'not-owner', 'This invitation was accepted in another browser.');
+}
 
 /** Round records are visible to every invited supplier, bid records to their signer only. */
 function concerns(memo: string, key: string): boolean {

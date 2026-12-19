@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 
@@ -43,7 +44,13 @@ export type Config = {
   overpay: { token: string; url: string; model: string; maxCents: number } | null;
 };
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+/** Reads `.env` in the current folder, if there is one. Variables that are already set win. */
+function environment(): NodeJS.ProcessEnv {
+  if (existsSync('.env')) process.loadEnvFile('.env');
+  return process.env;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = environment()): Config {
   // An empty value in .env means "not set".
   const present = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ''));
   const parsed = schema.safeParse(present);

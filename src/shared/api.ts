@@ -1,4 +1,4 @@
-import type { AuditKey, BidReceipt, DeliveryProof, RoundReceipt } from '../protocol/receipt.ts';
+import type { BidReceipt, DeliveryProof, RoundReceipt } from '../protocol/receipt.ts';
 import type { Evidence } from '../protocol/records.ts';
 
 /** Shapes of the HTTP API, used by the server and the web application. */
@@ -28,6 +28,9 @@ export type SealView = {
   delivery: DeliveryProof | null;
 };
 
+/** A reserved round account, and the height from which its records are read. */
+export type RoundDraft = { id: string; recordAddress: string; fromHeight: number };
+
 export type RoundSummary = {
   id: string;
   /** Encrypted with the workspace key. Only the buyer's browser can read it. */
@@ -35,6 +38,8 @@ export type RoundSummary = {
   commitment: string;
   deadline: number;
   phase: Phase;
+  /** False while this server has not read the round from Zcash completely. Then missing records mean nothing. */
+  read: boolean;
   seal: SealView;
   invitations: number;
   /** Invited suppliers with at least one record before the deadline. */
@@ -53,7 +58,7 @@ export type InvitationView = {
    * a buyer who had it could send a version that the supplier gave up.
    */
   seals: Pick<SealView, 'progress'>[];
-  proposals: { commitment: string; size: number; receivedAt: number; released: boolean }[];
+  proposals: { commitment: string; receivedAt: number; released: boolean }[];
 };
 
 export type RoundDetail = Omit<RoundSummary, 'invitations'> & {
@@ -70,10 +75,13 @@ export type RoundDetail = Omit<RoundSummary, 'invitations'> & {
 export type InvitationDetail = {
   id: string;
   phase: Phase;
+  /** See `RoundSummary`. */
+  read: boolean;
   settled: boolean;
   deadline: number;
   commitment: string;
   recordAddress: string;
+  fromHeight: number;
   buyerKey: string;
   wrappedKey: string;
   supplierKey: string | null;
@@ -83,7 +91,7 @@ export type InvitationDetail = {
   /** The round record and this supplier's own records. Other suppliers stay hidden. */
   evidence: Evidence;
   /** Released to every invited supplier when the round closes. */
-  auditKey: AuditKey | null;
+  auditKey: string | null;
 };
 
 export type EvidenceResponse = {
@@ -142,7 +150,8 @@ export type ServerStatus = {
     medianTime: number | null;
     readAt: string | null;
   };
-  relay: { state: 'off' | 'starting' | 'ready' | 'refilling' | 'empty'; readyNotes: number };
+  /** Whether the server can send and pay for records right now. */
+  relay: { available: boolean };
   billing: { enabled: boolean; freeRounds: number; freeInvitations: number; paidInvitations: number };
   assistant: { available: boolean; model: string | null; maxCents: number | null };
 };

@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { parseMemo } from '../protocol/memo.ts';
 import { parseReceipt } from '../protocol/receipt.ts';
-import type { AuditKey, BidReceipt, Receipt, RoundReceipt } from '../protocol/receipt.ts';
+import type { RoundManifest } from '../protocol/manifest.ts';
+import type { BidReceipt, Receipt, RoundReceipt } from '../protocol/receipt.ts';
 import { readInbox, termsOf } from '../protocol/records.ts';
 import type { Evidence } from '../protocol/records.ts';
 import type { DemoRound, EvidenceResponse } from '../shared/api.ts';
@@ -44,7 +45,7 @@ const snapshotSchema = z.strictObject({
   ),
 });
 
-type ReadRound = (auditKey: AuditKey, lastBlock: number) => Promise<Evidence>;
+type ReadRound = (auditKey: string, round: RoundManifest, lastBlock: number) => Promise<Evidence>;
 
 export class Demo {
   readonly #round: DemoRound;
@@ -91,9 +92,9 @@ export class Demo {
 
   /** Reads the round again with its public audit key. */
   refresh(): Promise<void> {
-    const { auditKey } = this.#round.round.receipt;
+    const { auditKey, opening } = this.#round.round.receipt;
     if (!auditKey) return Promise.resolve();
-    this.#reading ??= this.#read(auditKey, this.#lastBlock)
+    this.#reading ??= this.#read(auditKey, opening.manifest, this.#lastBlock)
       .then((evidence) => {
         this.#evidence = evidence;
       })
@@ -104,18 +105,21 @@ export class Demo {
     return this.#reading;
   }
 
-  /** Evidence for a record of the sample round, or `null` when the record names another round. */
-  evidenceFor(memo: string): EvidenceResponse | null {
+  /** Evidence for a record of the sample round or at its address, or `null` when neither is the case. */
+  evidenceFor(memo: string, recordAddress: string): EvidenceResponse | null {
     const parsed = parseMemo(memo);
     const own = parseMemo(this.#round.round.receipt.memo);
     if (!parsed.ok || !own.ok) return null;
     const { record } = parsed;
-    if ((record.kind === 'round' ? record.commitment : record.round) !== own.record.commitment) return null;
     const { manifest } = this.#round.round.receipt.opening;
+    const named = (record.kind === 'round' ? record.commitment : record.round) === own.record.commitment;
+    if (!named && recordAddress !== manifest.recordAddress) return null;
     const { roundRecord } = readInbox(this.#evidence, termsOf(this.#round.round.receipt.opening));
     const keys = new Set([
       manifest.buyer.signingKey,
-      ...this.#round.suppliers.flatMap(({ bids }) => bids.map((bid) => bid.receipt.opening.manifest.supplier.signingKey)),
+      ...this.#round.suppliers.flatMap(({ bids }) =>
+        bids.map((bid) => bid.receipt.opening.manifest.supplier.signingKey),
+      ),
     ]);
     return {
       evidence: this.#evidence,

@@ -40,13 +40,15 @@ describe('files of the sample round', () => {
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
-  it.each(['/samples/record-round.ts', '/samples/round/../../package.json', '/samples/round/%2e%2e/%2e%2e/package.json', '/samples/round/missing.json'])(
-    'does not give out %s',
-    async (path) => {
-      const response = await get(path);
-      const text = await response.text();
-      expect(text).not.toContain('"dependencies"');
-      expect(text).not.toContain('import ');
-    },
-  );
+  it.each([
+    '/samples/record-round.ts',
+    '/samples/round/../../package.json',
+    '/samples/round/%2e%2e/%2e%2e/package.json',
+    '/samples/round/missing.json',
+  ])('does not give out %s', async (path) => {
+    const response = await get(path);
+    const text = await response.text();
+    expect(text).not.toContain('"dependencies"');
+    expect(text).not.toContain('import ');
+  });
 });

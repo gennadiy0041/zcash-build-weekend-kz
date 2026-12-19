@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
@@ -9,6 +9,7 @@ import { z } from 'zod';
  *   offline/registry-seed.json   spending authority of every round address. Not needed by the
  *                                server: move it to offline storage after setup.
  *   registry.json                viewing keys only. The server reads records with it.
+ *   used-accounts.json           numbers of the accounts of all published rounds.
  *   wallets/<name>.json          small hot wallets: `relay` pays for sponsored records.
  */
 const seedFile = z.object({
@@ -24,6 +25,16 @@ const registryFile = z.object({
   billing: z.string().startsWith('uviewtest1'),
   rounds: z.array(z.object({ index: z.number().int().positive(), ufvk: z.string().startsWith('uviewtest1') })),
 });
+
+/**
+ * Remembers the accounts of all published rounds. An address must never serve two rounds, because
+ * the holders of the old audit key would watch the new one. It is a file of its own, so that the
+ * loss of the database changes nothing.
+ */
+export interface AccountLedger {
+  isUsed(index: number): boolean;
+  markUsed(index: number): void;
+}
 
 export type SeedFile = z.infer<typeof seedFile>;
 export type Registry = z.infer<typeof registryFile>;
@@ -57,6 +68,21 @@ export class Keystore {
   walletPath(name: string): string {
     if (!/^[a-z][a-z0-9-]{0,31}$/.test(name)) throw new Error(`Invalid wallet name: ${name}`);
     return join(this.directory, 'wallets', `${name}.json`);
+  }
+
+  openLedger(): AccountLedger {
+    const path = join(this.directory, 'used-accounts.json');
+    const used = new Set(
+      existsSync(path) ? z.array(z.number().int()).parse(JSON.parse(readFileSync(path, 'utf8'))) : [],
+    );
+    return {
+      isUsed: (index) => used.has(index),
+      markUsed: (index) => {
+        used.add(index);
+        writeFileSync(`${path}.tmp`, JSON.stringify([...used]), { mode: 0o600 });
+        renameSync(`${path}.tmp`, path);
+      },
+    };
   }
 
   hasRegistry(): boolean {

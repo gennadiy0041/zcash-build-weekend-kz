@@ -1,14 +1,15 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Buyer } from '../../src/client/buyer.ts';
 import { Supplier } from '../../src/client/supplier.ts';
 import { verifyOnline } from '../../src/client/verifier.ts';
 import { utf8 } from '../../src/protocol/bytes.ts';
 import { commit } from '../../src/protocol/commitment.ts';
+import type { ChainReader } from '../../src/server/chain/reader.ts';
 import { testSecret } from '../support/fixtures.ts';
-import { FakeChain, FakePayer, startServer, textFile } from '../support/test-server.ts';
+import { FakeChain, FakePayer, memoryLedger, startServer, textFile } from '../support/test-server.ts';
 import type { TestServer } from '../support/test-server.ts';
 
 const ORIGIN = 'https://proof.example';
@@ -65,9 +66,9 @@ async function join_(roundId: string, name = SUPPLIER, own = 50): Promise<Suppli
 }
 
 async function bid(supplier: Supplier, text = QUOTE, automatic = true) {
-  const { opening } = await supplier.open();
+  const { opening, detail } = await supplier.open();
   const files = [await proposal(text)];
-  const receipt = supplier.prepareBid({ name: SUPPLIER, files, round: opening });
+  const receipt = supplier.prepareBid({ name: SUPPLIER, files, round: opening, version: supplier.nextVersion(detail) });
   await supplier.sealBid(receipt, files, { method: 'relay', automatic });
   return { receipt, files };
 }
@@ -103,7 +104,11 @@ describe('a complete round', () => {
 
     const opened = await buyer.openProposal(id, commitment);
     expect(opened.receipt).toEqual(receipt);
-    const good = await verifyOnline(server.api, opened.receipt, opened.files.map((file) => file.entry));
+    const good = await verifyOnline(
+      server.api,
+      opened.receipt,
+      opened.files.map((file) => file.entry),
+    );
     expect(good.verdict.code).toBe('verified');
     expect(good.checks.map((check) => check.status)).toEqual(['pass', 'pass', 'pass', 'note']);
 
@@ -124,18 +129,83 @@ describe('a complete round', () => {
     const { receipt, files } = await bid(supplier);
     await settle();
     await close();
-    const before = await verifyOnline(server.api, receipt, files.map((file) => file.entry));
+    const before = await verifyOnline(
+      server.api,
+      receipt,
+      files.map((file) => file.entry),
+    );
 
     server.stop();
     server = await startServer({ chain, database });
     buyer = new Buyer(server.api, testSecret(1), ORIGIN);
-    const after = await verifyOnline(server.api, receipt, files.map((file) => file.entry));
+    const after = await verifyOnline(
+      server.api,
+      receipt,
+      files.map((file) => file.entry),
+    );
     expect(after.verdict).toEqual(before.verdict);
     expect(after.evidence.txid).toBe(before.evidence.txid);
     expect(after.evidence.blockTime).toBe(before.evidence.blockTime);
     const round = await buyer.round(id);
     expect(round.terms.title).toBe(TITLE);
     expect(round.suppliers[0]!.proposals[0]!.released).toBe(true);
+  });
+
+  it.each([
+    [
+      'the round cannot be watched at first',
+      (reader: ChainReader): ChainReader => {
+        let failures = 1;
+        const watch: ChainReader['watch'] = async (account) => {
+          if (account.key.startsWith('round:') && failures-- > 0) throw new Error('connection reset');
+          return reader.watch(account);
+        };
+        return { ...reader, watch };
+      },
+    ],
+    [
+      'the light wallet server is hours behind at first',
+      (reader: ChainReader): ChainReader => {
+        let reads = 2;
+        const behind = (height: number) => reads > 0 && height >= 4_762_010;
+        const refresh: ChainReader['refresh'] = async () => {
+          const clock = await reader.refresh();
+          return behind(clock.height) ? { ...clock, height: 4_762_005, medianTime: clock.medianTime - 86_400 } : clock;
+        };
+        const received: ChainReader['received'] = async (key) => {
+          const payments = await reader.received(key);
+          return reads-- > 0 ? [] : payments;
+        };
+        return { ...reader, refresh, received };
+      },
+    ],
+  ])('keeps the proposals of a closed round after a restart when %s', async (_, disturb) => {
+    const id = await openRound();
+    const supplier = await join_(id);
+    const { receipt, files } = await bid(supplier);
+    await settle();
+    await close();
+    server.stop();
+    const reader = chain.reader.bind(chain);
+    chain.reader = () => disturb(reader());
+    server = await startServer({ chain, database });
+    buyer = new Buyer(server.api, testSecret(1), ORIGIN);
+    // Nothing false is said meanwhile: the round is marked as not read, and no check gets an answer.
+    expect(await buyer.round(id)).toMatchObject({ phase: 'closed', read: false, settled: false });
+    await expect(
+      verifyOnline(
+        server.api,
+        receipt,
+        files.map((file) => file.entry),
+      ),
+    ).rejects.toMatchObject({ code: 'chain-behind' });
+    for (let turn = 0; turn < 4; turn += 1) await server.tick();
+    const round = await buyer.round(id);
+    expect(round).toMatchObject({ read: true, settled: true });
+    expect(
+      (await buyer.openProposal(id, round.suppliers[0]!.proposals.find((proposal) => proposal.released)!.commitment))
+        .files,
+    ).toHaveLength(1);
   });
 
   it('lists rounds for their owner only', async () => {
@@ -161,7 +231,11 @@ describe('revised, late and missing bids', () => {
     expect(entry!.proposals.map((item) => [item.commitment, item.released])).toEqual([
       [commit(second.receipt.opening), true],
     ]);
-    const old = await verifyOnline(server.api, first.receipt, first.files.map((file) => file.entry));
+    const old = await verifyOnline(
+      server.api,
+      first.receipt,
+      first.files.map((file) => file.entry),
+    );
     expect(old.verdict.code).toBe('superseded');
     await expect(buyer.openProposal(id, commit(first.receipt.opening))).rejects.toMatchObject({ status: 404 });
   });
@@ -180,7 +254,11 @@ describe('revised, late and missing bids', () => {
     const round = await buyer.round(id);
     expect(round).toMatchObject({ phase: 'closed', sealedSuppliers: 0 });
     expect(round.suppliers[0]!.proposals.some((item) => item.released)).toBe(false);
-    const report = await verifyOnline(server.api, receipt, files.map((file) => file.entry));
+    const report = await verifyOnline(
+      server.api,
+      receipt,
+      files.map((file) => file.entry),
+    );
     expect(report.verdict.code).toBe('late');
     // A late proposal is never shown to the buyer, so its ciphertext is already gone.
     await expect(buyer.openProposal(id, commit(receipt.opening))).rejects.toMatchObject({ status: 404 });
@@ -203,9 +281,9 @@ describe('revised, late and missing bids', () => {
     await settle();
     expect((await buyer.round(id)).suppliers[0]!.proposals).toEqual([]);
     await close();
-    await expect(supplier.openBid(receipt, [await proposal('Total price: $19,000. Support: 30 days.')])).rejects.toThrow(
-      'not the file you sealed',
-    );
+    await expect(
+      supplier.openBid(receipt, [await proposal('Total price: $19,000. Support: 30 days.')]),
+    ).rejects.toThrow('not the file you sealed');
     await supplier.openBid(receipt, files);
     const opened = await buyer.openProposal(id, commit(receipt.opening));
     expect(opened.files[0]!.entry).toEqual(files[0]!.entry);
@@ -237,7 +315,7 @@ describe('who can see and do what', () => {
     expect(seen.evidence.memos[0]!.memo.startsWith('QP1.R.')).toBe(true);
     expect(seen.auditKey).toBeNull();
     await close();
-    expect((await two.detail()).auditKey?.viewingKey).toMatch(/^uviewtest1/);
+    expect((await two.detail()).auditKey).toMatch(/^uviewtest1/);
   });
 
   it('refuses other workspaces, unknown invitations and missing keys', async () => {
@@ -246,12 +324,15 @@ describe('who can see and do what', () => {
     await expect(stranger.round(id)).rejects.toMatchObject({ status: 404 });
     await expect(server.api.auditKey(stranger.token, id)).rejects.toMatchObject({ status: 404 });
     await expect(stranger.invite(id, 'Nobody')).rejects.toMatchObject({ status: 404 });
-    await expect(server.api.invitation(testSecret(9))).rejects.toMatchObject({ code: 'unknown-invitation' });
+    await expect(new Supplier(server.api, testSecret(9), testSecret(10)).detail()).rejects.toMatchObject({
+      code: 'unknown-invitation',
+    });
+    await expect(server.api.invitation(testSecret(9))).rejects.toMatchObject({ status: 401 });
     const response = await server.app.request('/api/rounds');
     expect(response.status).toBe(401);
   });
 
-  it('ties an invitation to the first key that accepts it', async () => {
+  it('ties an invitation to the first browser that accepts it', async () => {
     const id = await openRound();
     const { link } = await buyer.invite(id, SUPPLIER);
     const supplier = new Supplier(server.api, secretOf(link), testSecret(50));
@@ -260,14 +341,16 @@ describe('who can see and do what', () => {
     const thief = new Supplier(server.api, secretOf(link), testSecret(51));
     await expect(thief.accept()).rejects.toMatchObject({ code: 'already-accepted' });
     // Someone with the link, the buyer included, cannot seal in the supplier's name.
-    await expect(bid(thief)).rejects.toMatchObject({ code: 'wrong-key' });
+    await expect(bid(thief)).rejects.toMatchObject({ code: 'not-owner' });
   });
 
   it('takes back an unused invitation but not one with a sealed bid', async () => {
     const id = await openRound();
     const { id: unused, link } = await buyer.invite(id, 'Unused');
     await buyer.revoke(id, unused);
-    await expect(new Supplier(server.api, secretOf(link), testSecret(60)).detail()).rejects.toMatchObject({ status: 404 });
+    await expect(new Supplier(server.api, secretOf(link), testSecret(60)).detail()).rejects.toMatchObject({
+      status: 404,
+    });
     const supplier = await join_(id);
     await bid(supplier);
     const sealed = (await buyer.round(id)).suppliers.find((entry) => entry.name === SUPPLIER)!;
@@ -278,9 +361,11 @@ describe('who can see and do what', () => {
     const id = await openRound();
     const { receipt } = await bid(await join_(id));
     await settle();
-    expect((await server.api.evidence(receipt.memo)).signer).toBe('invited');
-    await expect(server.api.evidence('hello')).rejects.toMatchObject({ status: 422 });
-    await expect(server.api.evidence(`${receipt.memo.slice(0, -4)}AAAA`)).rejects.toMatchObject({ status: 422 });
+    expect((await server.api.evidence(receipt.memo, 'utest1unknown')).signer).toBe('invited');
+    await expect(server.api.evidence('hello', 'utest1unknown')).rejects.toMatchObject({ status: 422 });
+    await expect(server.api.evidence(`${receipt.memo.slice(0, -4)}AAAA`, 'utest1unknown')).rejects.toMatchObject({
+      status: 422,
+    });
   });
 
   it('accepts no bids or invitations after the deadline', async () => {
@@ -320,9 +405,13 @@ describe('privacy', () => {
       testSecret(50),
       secretOf(round.suppliers[0]!.link),
     ];
-    const contains = (haystack: Uint8Array, needle: string) => Buffer.from(haystack).includes(Buffer.from(utf8(needle)));
+    const contains = (haystack: Uint8Array, needle: string) =>
+      Buffer.from(haystack).includes(Buffer.from(utf8(needle)));
 
-    const stored = Buffer.concat([await readFile(database), await readFile(`${database}-wal`).catch(() => Buffer.alloc(0))]);
+    const stored = Buffer.concat([
+      await readFile(database),
+      await readFile(`${database}-wal`).catch(() => Buffer.alloc(0)),
+    ]);
     expect(stored.length).toBeGreaterThan(1_000);
     for (const canary of canaries) {
       expect(contains(stored, canary), `database contains ${canary}`).toBe(false);
@@ -353,17 +442,60 @@ describe('privacy', () => {
 });
 
 describe('limits', () => {
+  it('never gives an address to a second round, not even when the database is lost', async () => {
+    const ledger = memoryLedger();
+    server.stop();
+    server = await startServer({ chain, ledger });
+    buyer = new Buyer(server.api, testSecret(1), ORIGIN);
+    const first = (await buyer.round(await openRound())).recordAddress;
+    server.stop();
+    server = await startServer({ chain, ledger });
+    buyer = new Buyer(server.api, testSecret(1), ORIGIN);
+    expect((await buyer.round(await openRound())).recordAddress).not.toBe(first);
+  });
+
+  it('keeps no ciphertext of versions and invitations that were given up', async () => {
+    const id = await openRound();
+    const supplier = await join_(id);
+    const count = () => server.store.proposalsOfRound(id).length;
+    const prepared = async (text: string) => {
+      const { opening, detail } = await supplier.open();
+      const files = [await proposal(text)];
+      const receipt = supplier.prepareBid({
+        name: SUPPLIER,
+        files,
+        round: opening,
+        version: supplier.nextVersion(detail),
+      });
+      await supplier.sealBid(receipt, files, { method: 'wallet', automatic: true });
+    };
+    for (const text of ['one', 'two', 'three']) await prepared(text);
+    expect(count()).toBe(1);
+    // An upload without a seal, from a supplier whose invitation is then taken back.
+    const { link, id: invitation } = await buyer.invite(id, 'Undecided');
+    const undecided = new Supplier(server.api, secretOf(link), testSecret(60));
+    await undecided.accept();
+    await server.api.putProposal(undecided.token, testSecret(61), new Uint8Array(64));
+    expect(count()).toBe(2);
+    await buyer.revoke(id, invitation);
+    expect(count()).toBe(1);
+  });
+
   it('cannot be blocked with abandoned drafts', async () => {
     // The test registry has five round accounts. Drafts that nobody seals must not use them up for good.
     const visitors = Array.from({ length: 5 }, (_, index) => new Buyer(server.api, testSecret(100 + index), ORIGIN));
     for (const visitor of visitors) await server.api.draftRound(visitor.token);
     await expect(server.api.draftRound(buyer.token)).rejects.toMatchObject({ code: 'no-accounts' });
     server.store.deleteDrafts(Date.now() + 1, 4);
-    await expect(server.api.draftRound(buyer.token)).resolves.toMatchObject({ recordAddress: expect.stringMatching(/^utest1/) });
+    await expect(server.api.draftRound(buyer.token)).resolves.toMatchObject({
+      recordAddress: expect.stringMatching(/^utest1/),
+    });
   });
 
   it('asks a busy client to wait', async () => {
-    const requests = Array.from({ length: 13 }, () => server.api.draftRound(buyer.token).catch((error: unknown) => error));
+    const requests = Array.from({ length: 13 }, () =>
+      server.api.draftRound(buyer.token).catch((error: unknown) => error),
+    );
     expect(await Promise.all(requests)).toContainEqual(expect.objectContaining({ code: 'too-many-requests' }));
   });
 });
@@ -396,13 +528,62 @@ describe('relay', () => {
       await server.tick();
       chain.pass(60);
     }
-    expect((await supplier.detail()).seals[0]).toMatchObject({ progress: 'queued', problem: expect.stringContaining('keep trying') });
+    expect((await supplier.detail()).seals[0]).toMatchObject({
+      progress: 'queued',
+      problem: expect.stringContaining('keep trying'),
+    });
     // Nobody has to wait for the relay: the same record can be paid from any wallet.
     expect((await supplier.detail()).seals[0]!.payment!.uri).toMatch(/^zcash:utest1/);
     payer.broken = null;
     chain.pass(300);
     await settle();
     expect((await supplier.detail()).seals[0]).toMatchObject({ progress: 'recorded', problem: null, payment: null });
+  });
+
+  it('offers the payment link when a record waits too long', async () => {
+    const id = await openRound();
+    const supplier = await join_(id);
+    // All coins are in change that is not in a block yet.
+    (server.payer as FakePayer).balance = async () => ({ spendable: 0n, pending: 800_000n, total: 800_000n });
+    await bid(supplier);
+    await settle();
+    expect((await supplier.detail()).seals[0]).toMatchObject({ progress: 'queued', problem: null, payment: null });
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 2 * 60_000);
+    const [seal] = (await supplier.detail()).seals;
+    vi.restoreAllMocks();
+    expect(seal).toMatchObject({
+      progress: 'queued',
+      problem: expect.stringContaining('has not sent this record yet'),
+    });
+    expect(seal!.payment!.uri).toMatch(/^zcash:utest1/);
+  });
+
+  it.each([
+    [
+      'the wallet is empty',
+      (wallet: FakePayer) => {
+        wallet.notes = 0;
+      },
+    ],
+    [
+      'the network is gone',
+      (wallet: FakePayer) => {
+        wallet.sync = async () => {
+          throw new Error('offline');
+        };
+      },
+    ],
+  ])('tells the supplier that a record missed the deadline when %s', async (_, disturb) => {
+    const id = await openRound();
+    const supplier = await join_(id);
+    disturb(server.payer as FakePayer);
+    await bid(supplier);
+    await close();
+    expect((await supplier.detail()).seals[0]).toMatchObject({
+      progress: 'failed',
+      problem: expect.stringContaining('deadline passed'),
+    });
   });
 
   it('gives up when the deadline has passed', async () => {
@@ -415,7 +596,10 @@ describe('relay', () => {
     payer.broken = null;
     await server.tick();
     expect(payer.sent).toBe(1);
-    expect((await supplier.detail()).seals[0]).toMatchObject({ progress: 'failed', problem: expect.stringContaining('deadline') });
+    expect((await supplier.detail()).seals[0]).toMatchObject({
+      progress: 'failed',
+      problem: expect.stringContaining('deadline'),
+    });
   });
 
   it('watches a round again when the network failed at the moment of sealing', async () => {
@@ -452,7 +636,11 @@ describe('relay', () => {
     chain.pass(25);
     await server.tick();
     await settle();
-    const report = await verifyOnline(server.api, receipt, files.map((file) => file.entry));
+    const report = await verifyOnline(
+      server.api,
+      receipt,
+      files.map((file) => file.entry),
+    );
     expect(report.subject.history).toHaveLength(1);
     expect(report.evidence.height).not.toBeNull();
   });
@@ -464,7 +652,7 @@ describe('relay', () => {
     const id = await openRound();
     const supplier = await join_(id);
     await expect(bid(supplier)).rejects.toMatchObject({ code: 'relay-unavailable' });
-    expect((await server.api.status()).relay.state).toBe('empty');
+    expect((await server.api.status()).relay).toEqual({ available: false });
   });
 
   it('offers payment from an own wallet when the relay is off', async () => {

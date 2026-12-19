@@ -62,6 +62,14 @@ const CHECKPOINT = {
   hash: '0000192b58c1243a6fc53a41732593296ceee18de4923a0c354697acbad04b6d',
 };
 
+class WrongTestnetBranch extends Error {
+  override readonly name = 'WrongTestnetBranch';
+
+  constructor() {
+    super('This server follows a different testnet branch. Set LIGHTWALLETD_URL to another server.');
+  }
+}
+
 export async function assertExpectedChain(light: LightClient): Promise<void> {
   for await (const block of light.streamCompactBlocks({
     fromHeight: CHECKPOINT.height,
@@ -69,7 +77,7 @@ export async function assertExpectedChain(light: LightClient): Promise<void> {
   })) {
     if (block.point.hash === CHECKPOINT.hash) return;
   }
-  throw new Error('This server follows a different testnet branch. Set LIGHTWALLETD_URL to another server.');
+  throw new WrongTestnetBranch();
 }
 
 /** A wallet that can scan and decrypt, and has no route to create or broadcast a transaction. */

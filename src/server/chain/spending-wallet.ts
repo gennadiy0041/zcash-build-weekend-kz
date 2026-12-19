@@ -98,16 +98,14 @@ export class SpendingWallet {
 
   /**
    * Builds, proves and broadcasts one shielded transaction. Resolves with its transaction ID
-   * once the server has accepted it. That is not yet a confirmation.
+   * once the server has accepted it, which is not yet a confirmation, and throws otherwise.
    */
   async send(outputs: readonly Output[], idempotencyKey: string): Promise<string> {
-    const payments = outputs.map(
-      (output): Payment => ({
-        to: output.to,
-        amount: output.amount,
-        ...(output.memo === undefined ? {} : { memo: { text: output.memo } }),
-      }),
-    );
+    const payments = outputs.map((output): Payment => ({
+      to: output.to,
+      amount: output.amount,
+      ...(output.memo === undefined ? {} : { memo: { text: output.memo } }),
+    }));
     const [first, ...rest] = payments;
     if (!first) throw new Error('A transaction needs at least one output');
     const pending = await this.#wallet.send({
@@ -116,9 +114,12 @@ export class SpendingWallet {
       idempotencyKey,
     });
     const { steps } = await pending.snapshot();
-    const txid = steps.at(-1)?.txid;
-    if (!txid) throw new Error('The wallet returned no transaction ID');
-    return txid;
+    const step = steps.at(-1);
+    // The library also resolves when the server refused the transaction or the connection broke.
+    const outcome = step?.attempts.at(-1)?.outcome ?? 'nothing';
+    if (!step?.txid || outcome !== 'acknowledged')
+      throw new Error(`The network did not take the transaction: ${outcome}`);
+    return step.txid;
   }
 
   async close(): Promise<void> {
