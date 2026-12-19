@@ -1,15 +1,23 @@
 {
   "format": "qalyp-proof-receipt/1",
-  "kind": "bid",
   "network": "testnet",
+  "memo": "QP1.B.1.p5r_IvDOMa3TZ8ndwCig3cA-UPfoQOYMZ5aGndaiK_E.F30rP68SbswdTZrIlEVRkSwHtuUmAyxzgRxVo19CI2o.y69lY7J9-zisrtr0acHNxeNwb2O-Z5NUp2n-toSzlrw.jaHxblFbV6Y6_j-CDBaSMStpEts4eDNMDp1_UhUFpB8iZdzwie8-7wUVAVhgQrRDVxDgDe14iSUWLPQyaxmKCg",
+  "delivery": {
+    "txid": "624c057457e95473b18936d0fa075b7153a8d55a0c9f2cdc7d980a164198430f",
+    "pool": "ironwood",
+    "actionIndex": 1,
+    "esk": "fd5fa2c1cde174b5d8d9f514c5cc2a43e59a8b69cc7ab6ae7a1ce94e868eb61c"
+  },
+  "auditKey": "uviewtest1wtyalf7xlk9ecycc663a9f5ayff5mz629j50sf7z5fgnf0rcvpu7tratnk9vcz5awl4vg4f2f242pth52yzmjkegy70hvlnnwxulxkzmcav3yuvtmpjvya204kk8qt0uq49v6ygc30dn3a9nwahczssxe3cvl8qmr87qesp50u0t4uku09jm88gtgfme6yea6nlft4akfqqnddx35ff6tu6djd2845sfqtyu6nzdjcy3sw86uyxu8z2vgxgxns4zvk89ldhnj6r5x7cyru8hgyzvxsccyst4f5m5gykr2pze9q7u7744cxgya08ec0kqat29e3gzwlln7etrekxf9h98yareth0kdsxz9h7aqsw8q8jnypyrrcayp0ja8xw9llelynn4snvmr0zgx4mntcu28c2ft45pz6zkh4q6nntfyu9nkjxyfk8wdzvwea6hzc9r2qhanlwvvx5gkqr0ek7hacnunay5vpdc99a58sa9p6qvzuc6kgdn",
+  "kind": "bid",
   "opening": {
     "manifest": {
       "protocol": "qalyp-proof/1",
       "kind": "bid",
-      "round": "4m4Cq6qEKDR1vCKlXW6p_nFw1WPVMXBQ7FLtyY5-3E0",
+      "round": "p5r_IvDOMa3TZ8ndwCig3cA-UPfoQOYMZ5aGndaiK_E",
       "supplier": {
         "name": "Ninth Meadow Cooperative",
-        "signingKey": "_cjbtnqBnJUUBk9qRU-irtaOfxsOE_fXmYeWNW0_7_o"
+        "signingKey": "y69lY7J9-zisrtr0acHNxeNwb2O-Z5NUp2n-toSzlrw"
       },
       "documents": [
         {
@@ -19,7 +27,7 @@
         }
       ]
     },
-    "salt": "JMhxk7vPzyifT5IG4Y34jO8OQ41Nm3Yr5E2Hafs9kSE"
+    "salt": "FvAFjturcIcC2Y8gi5zZtuu8r7rU40YuKtnk5Elap8o"
   },
   "round": {
     "manifest": {
@@ -29,11 +37,12 @@
       "title": "Security review and maintenance of the libfarthing payments library",
       "buyer": {
         "name": "Openwissel Foundation",
-        "signingKey": "xTdebVi4CN75vQWj50vd-H5_0btUJv7BkEeRveNM-UI",
-        "sealingKey": "qq9wnBdv38j8qyLZi0nrq1SVa_WdZIX2GUWRnfiX_zU"
+        "signingKey": "lZNGThIRoQSjW2oFJ2MIOFjHQYSFUFKItCMIVfRXIt0",
+        "sealingKey": "zW_A2F9uC8JtBbgIEE33wXYpro8egn2qtpiaVLZ_siU"
       },
-      "deadline": 1797677040,
-      "recordAddress": "utest1444kpeqq7xjstqa2dnmh7nt7nwlaa0lq6vzuv09wlc8306wt9qcwjdzdq0fyau3st7kucu3n3kwf0d8s9vfk8kacymuzqq5z0ysvajsc",
+      "deadline": 1797691500,
+      "recordAddress": "utest1uy2n2wz87ltz5ukzgnkd3dyu50t6yaltd9wg55smaxrxekl8ynnz3n89mzntwtprzvjj62tskudva0twrhvr5ktzvthxlkw8cu4q0cvj",
+      "fromHeight": 4762661,
       "documents": [
         {
           "name": "requirements.pdf",
@@ -42,26 +51,15 @@
         }
       ]
     },
-    "salt": "SFw3zNkwVO5HfvZxqMnO-OFy6Kpin4N37R5SvNNUmYI"
-  },
-  "memo": "QP1.B.4m4Cq6qEKDR1vCKlXW6p_nFw1WPVMXBQ7FLtyY5-3E0.zm0vIS9QTkXI6ekITLQ_YZJ-bFuSLajAKgJZiNhUT18._cjbtnqBnJUUBk9qRU-irtaOfxsOE_fXmYeWNW0_7_o.EajoIa0xQaUOPdguU7h3Ex4L_-1qy5RbznmeJ9IspLE416xVA6KbC432CADX1qT34HY3RLZ5Z5npoMfDPPqBBw",
-  "delivery": {
-    "txid": "5071996ef9a75fa06ae4856458bcce0db8b8babce03c4285266bcff61591707f",
-    "pool": "ironwood",
-    "actionIndex": 1,
-    "esk": "78cb7685cb2b6e496c80e50b9e3a27621f140e9336dd3207805a3ac846dbae0e"
-  },
-  "auditKey": {
-    "viewingKey": "uviewtest19tl2n5k04p7cwqaqvj47psrzlu5mmxeg5s7jdsv2up2m5x3w9uthfmwxh0t2ts6jwyhkwst54m2y0p934auk9utsdrnp9yfm9l6r2tqd4ss5rzvk9vdnkvmt5v3xcyfcuj9h7ldstm4nmurt4crlz3u3qnxm9px9javn28vy5tz8acclpd5l5zhsj9l45z6hczf8xf82kah3sll4rzqgl9p4p0u0q5a3snjtxp9vxez3tkzc0hps83d8hvstfjz5nz6ru0u86ffey27smtvhwacgfe3zmtduw4ghdeznl4834mdx0drxheva9usfq8awmc2gx6jqy54mtj02382unumej5pcj6gc33wnmwujldcwyg4rtugzw6a09xs0wnscl5l68hygsgge96cnsu6f8sas3thnjjjuevn03q7u85rj67d080nrp6s0aptsr7qrelk6a4kav2g5mw3607x9g2kf6n3kcyx59he8axchuw0a8ft2yv4fcmqy",
-    "fromHeight": 4762010
+    "salt": "zhw_Ywoz74Bdc1ch4UEkaNJWDhHw-gSRQZnXVG_GZxw"
   },
   "roundSeal": {
-    "memo": "QP1.R.1797677040.4m4Cq6qEKDR1vCKlXW6p_nFw1WPVMXBQ7FLtyY5-3E0.xTdebVi4CN75vQWj50vd-H5_0btUJv7BkEeRveNM-UI.Ktk6cHpdzS1KEWOsyjfEwl4-aR5tDJ7Oq0uUHCHRij5GRJrUsnlrqHJ24E9jDaX1xqhuYmYc21oOfqyvazLBCw",
+    "memo": "QP1.R.1797691500.p5r_IvDOMa3TZ8ndwCig3cA-UPfoQOYMZ5aGndaiK_E.lZNGThIRoQSjW2oFJ2MIOFjHQYSFUFKItCMIVfRXIt0.GiXljmtXQGKqSt_iFVE2Orcj9Dv1BP7fPLK5LGrtuGbTd92zUYV9FhHUn3FL0FhKNwxO-6fMndnAYoVr9n_oBA",
     "delivery": {
-      "txid": "ee35556d6891dbc09e99bde761e8ac01ff67a35300a5801f46c59fc69821ca57",
+      "txid": "b6c7cab77db31bfaf4dde3c1c39fbcfb10613394388d54dc16bdcc51c3f33c88",
       "pool": "ironwood",
-      "actionIndex": 0,
-      "esk": "51e080b5bc5f63ab30be6d1f2c997b2d059ec6dfe0f65ed8b62a75d84474b119"
+      "actionIndex": 1,
+      "esk": "d6a3ae21a9cdcd34ee9c50176f981f4820e5394750ad6b5e598d19883d519b0c"
     }
   }
 }

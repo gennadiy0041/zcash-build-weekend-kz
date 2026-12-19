@@ -23,15 +23,15 @@ import { Keystore } from '../src/server/keystore.ts';
  * hand, and no record is simulated.
  *
  *   npm run wallet -- customer create      a wallet that pays for the round and for the late bid
- *   npx tsx --env-file-if-exists=.env demo/record-round.ts
+ *   npx tsx demo/record-round.ts
  *
- * It takes about 65 minutes, because the late bid has to wait until the round is over. After an
+ * It takes about 35 minutes, because the late bid has to wait until the round is over. After an
  * interruption, `--finish` sends the late bid if it is still missing and saves the receipts.
  */
 const TITLE = 'Security review and maintenance of the libfarthing payments library';
 const BUYER = 'Openwissel Foundation';
-const OPEN_MINUTES = 40;
-const LATE_BY_MINUTES = 17;
+const OPEN_MINUTES = 22;
+const LATE_BY_MINUTES = 6;
 const REQUIREMENTS = 'documents/original/requirements.pdf';
 
 type Plan = { minute: number; file: string; receipt: string; method: 'relay' | 'wallet' };
@@ -40,23 +40,47 @@ type Plan = { minute: number; file: string; receipt: string; method: 'relay' | '
 const SUPPLIERS: { name: string; plans: Plan[] }[] = [
   {
     name: 'Pewter Latch Security',
-    plans: [{ minute: 4, file: 'documents/original/proposal.pdf', receipt: 'quote-receipt.json', method: 'relay' }],
+    plans: [{ minute: 2, file: 'documents/original/proposal.pdf', receipt: 'quote-receipt.json', method: 'relay' }],
   },
   {
     name: 'Ninth Meadow Cooperative',
     plans: [
-      { minute: 8, file: 'documents/others/ninth-meadow-cooperative/first/proposal.pdf', receipt: 'ninth-meadow-first-receipt.json', method: 'relay' },
-      { minute: 19, file: 'documents/others/ninth-meadow-cooperative/final/proposal.pdf', receipt: 'ninth-meadow-final-receipt.json', method: 'relay' },
+      {
+        minute: 4,
+        file: 'documents/others/ninth-meadow-cooperative/first/proposal.pdf',
+        receipt: 'ninth-meadow-first-receipt.json',
+        method: 'relay',
+      },
+      {
+        minute: 12,
+        file: 'documents/others/ninth-meadow-cooperative/final/proposal.pdf',
+        receipt: 'ninth-meadow-final-receipt.json',
+        method: 'relay',
+      },
     ],
   },
   {
     name: 'Stilling Well Labs',
-    plans: [{ minute: 13, file: 'documents/others/stilling-well-labs/proposal.pdf', receipt: 'stilling-well-receipt.json', method: 'relay' }],
+    plans: [
+      {
+        minute: 8,
+        file: 'documents/others/stilling-well-labs/proposal.pdf',
+        receipt: 'stilling-well-receipt.json',
+        method: 'relay',
+      },
+    ],
   },
   {
     name: 'Brass Plummet Engineering',
     // Signed before the deadline, but paid from an own wallet after it.
-    plans: [{ minute: 24, file: 'documents/others/brass-plummet-engineering/proposal.pdf', receipt: 'brass-plummet-receipt.json', method: 'wallet' }],
+    plans: [
+      {
+        minute: 15,
+        file: 'documents/others/brass-plummet-engineering/proposal.pdf',
+        receipt: 'brass-plummet-receipt.json',
+        method: 'wallet',
+      },
+    ],
   },
   { name: 'Linseed Row Audits', plans: [] },
 ];
@@ -96,9 +120,14 @@ async function until<T>(ask: () => Promise<T | null | false>, everySeconds = 5):
 }
 
 async function payFromOwnWallet(payment: { address: string; zatoshis: number }, memo?: string): Promise<string> {
-  const wallet = await SpendingWallet.open(await connect(config.lightwalletdUrl, config.network), await keystore.readWallet('customer'));
+  const wallet = await SpendingWallet.open(
+    await connect(config.lightwalletdUrl, config.network),
+    await keystore.readWallet('customer'),
+  );
   const output = { to: payment.address, amount: BigInt(payment.zatoshis), ...(memo ? { memo } : {}) };
-  const idempotencyKey = createHash('sha256').update(`${payment.address}/${memo ?? ''}`).digest('hex');
+  const idempotencyKey = createHash('sha256')
+    .update(`${payment.address}/${memo ?? ''}`)
+    .digest('hex');
   try {
     return await until(async () => {
       await wallet.sync();
@@ -110,22 +139,27 @@ async function payFromOwnWallet(payment: { address: string; zatoshis: number }, 
   }
 }
 
-async function record(): Promise<State> {
-  await until(async () => {
-    const { chain, relay } = await api.status();
-    return chain.state === 'ready' && relay.state === 'ready';
-  });
-
-  // Five suppliers are more than the free round allows, so this round is paid for like any other.
-  const secret = newSecret();
-  const buyer = new Buyer(api, secret, config.publicUrl);
+/** Five suppliers are more than the free round allows, so this round is paid for like any other. */
+async function payForRound(buyer: Buyer): Promise<string> {
   const order = await api.createOrder(buyer.token, 'round');
   say(`paying ${order.zatoshis} zatoshis for the round, transaction ${await payFromOwnWallet(order)}`);
   await until(async () => (await api.order(buyer.token, order.id)).status === 'paid');
+  return order.id;
+}
+
+async function record(): Promise<State> {
+  await until(async () => {
+    const { chain, relay } = await api.status();
+    return chain.state === 'ready' && relay.available;
+  });
+
+  const secret = newSecret();
+  const buyer = new Buyer(api, secret, config.publicUrl);
+  const orderId = (await api.status()).billing.enabled ? await payForRound(buyer) : null;
 
   const deadline = Math.ceil(Date.now() / 60_000 + OPEN_MINUTES) * 60;
   const files = [await sample(REQUIREMENTS)];
-  const id = await buyer.createRound({ title: TITLE, buyerName: BUYER, deadline, files, method: 'relay', orderId: order.id });
+  const id = await buyer.createRound({ title: TITLE, buyerName: BUYER, deadline, files, method: 'relay', orderId });
   const state: State = { id, buyer: secret, suppliers: [] };
   for (const { name } of SUPPLIERS) {
     const { link } = await buyer.invite(id, name);
@@ -146,7 +180,8 @@ async function record(): Promise<State> {
     const { opening, genuine } = await supplier.open();
     if (!genuine) throw new Error('The requirements do not match their seal');
     const proposal = [await sample(plan.file)];
-    const receipt = supplier.prepareBid({ name: own.name, files: proposal, round: opening });
+    const version = supplier.nextVersion(await supplier.detail());
+    const receipt = supplier.prepareBid({ name: own.name, files: proposal, round: opening, version });
     own.bids.push({ plan, receipt });
     saveState(state);
     await supplier.sealBid(receipt, proposal, { method: plan.method, automatic: plan.method === 'relay' });
@@ -171,7 +206,8 @@ async function sendLateRecords(state: State): Promise<void> {
 async function finish(state: State): Promise<void> {
   const target = join(folder, 'round');
   mkdirSync(target, { recursive: true });
-  const save = (name: string, value: unknown) => writeFileSync(join(target, name), `${JSON.stringify(value, null, 2)}\n`);
+  const save = (name: string, value: unknown) =>
+    writeFileSync(join(target, name), `${JSON.stringify(value, null, 2)}\n`);
 
   let lastRecord = 0;
   for (const { invitation, own, bids } of state.suppliers) {
@@ -202,8 +238,11 @@ async function finish(state: State): Promise<void> {
   save('round-receipt.json', receipt);
 
   const lastBlock = lastRecord + SETTLED_CONFIRMATIONS;
-  const light = await connect(config.lightwalletdUrl, config.network);
-  save('evidence.json', { ...(await readRound(light, receipt.auditKey!, lastBlock)), source: 'snapshot' });
+  const evidence = await until(async () => {
+    const light = await connect(config.lightwalletdUrl, config.network);
+    return readRound(light, receipt.auditKey!, receipt.opening.manifest, lastBlock);
+  }, 15);
+  save('evidence.json', { ...evidence, source: 'snapshot' });
   save('index.json', {
     format: 'qalyp-proof-demo/1',
     lastBlock,

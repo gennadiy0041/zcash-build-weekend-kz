@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { LightClient } from '@zcashlabs/zcash.js';
+import type { RoundReceipt } from '../../src/protocol/receipt.ts';
 import type { Evidence } from '../../src/protocol/records.ts';
 import { evidenceFromProofs, proofsOf, verify } from '../../src/protocol/verify.ts';
 import type { PublicTransaction } from '../../src/protocol/verify.ts';
@@ -17,7 +18,8 @@ beforeAll(async () => {
   const config = loadConfig();
   light = await connect(config.lightwalletdUrl, config.network);
   await assertExpectedChain(light);
-  evidence = await readRound(light, sample.receipt('round').auditKey!, sample.index.lastBlock);
+  const { auditKey, opening } = sample.receipt('round') as RoundReceipt;
+  evidence = await readRound(light, auditKey!, opening.manifest, sample.index.lastBlock);
 }, 120_000);
 
 describe('Zcash testnet, read now', () => {
@@ -46,7 +48,10 @@ describe('Zcash testnet, read now', () => {
       transaction: transactions.get(receipt.delivery!.txid)!.raw,
     });
     expect(transactions.size).toBe(2);
-    expect(report.verdict.code).toBe('verified');
-    expect(report.checks[1]!.facts).toContainEqual(expect.objectContaining({ label: 'Delivery proof', state: 'match' }));
+    // Without the inbox of the round nobody can say whether this supplier sealed a newer version.
+    expect(report.verdict.code).toBe('on-time');
+    expect(report.checks[1]!.facts).toContainEqual(
+      expect.objectContaining({ label: 'Delivery proof', state: 'match' }),
+    );
   });
 });

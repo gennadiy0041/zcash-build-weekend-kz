@@ -13,12 +13,15 @@ const check = async (receipt: string, file: string) =>
 const NINTH_MEADOW = 'others/ninth-meadow-cooperative';
 
 describe('sample documents', () => {
-  it.each(['proposal.pdf', 'requirements.pdf'])('%s: the modified copy has the same size and one different byte', (name) => {
-    const original = sample.bytes(`original/${name}`);
-    const modified = sample.bytes(`modified/${name}`);
-    expect(modified.length).toBe(original.length);
-    expect(original.filter((byte, index) => byte !== modified[index])).toHaveLength(1);
-  });
+  it.each(['proposal.pdf', 'requirements.pdf'])(
+    '%s: the modified copy has the same size and one different byte',
+    (name) => {
+      const original = sample.bytes(`original/${name}`);
+      const modified = sample.bytes(`modified/${name}`);
+      expect(modified.length).toBe(original.length);
+      expect(original.filter((byte, index) => byte !== modified[index])).toHaveLength(1);
+    },
+  );
 });
 
 describe('sample round', () => {
@@ -29,7 +32,12 @@ describe('sample round', () => {
     ['90 days of support instead of 30', 'round', 'modified/requirements.pdf', 'changed'],
     ['the version that a supplier replaced', 'ninth-meadow-first', `${NINTH_MEADOW}/first/proposal.pdf`, 'superseded'],
     ['the version that counts', 'ninth-meadow-final', `${NINTH_MEADOW}/final/proposal.pdf`, 'verified'],
-    ['a bid that reached Zcash after the deadline', 'brass-plummet', 'others/brass-plummet-engineering/proposal.pdf', 'late'],
+    [
+      'a bid that reached Zcash after the deadline',
+      'brass-plummet',
+      'others/brass-plummet-engineering/proposal.pdf',
+      'late',
+    ],
   ])('%s', async (_, receipt, file, verdict) => {
     expect((await check(receipt, file)).verdict.code).toBe(verdict);
   });

@@ -390,7 +390,12 @@ function requirements(supportPeriod: string): Buffer {
     page.box(left, 68, right - left, 0.9, accent);
   }
   pages[0].line('Request for proposals', style(serif, 28, 28, ink), left, 120);
-  pages[0].line('Security review and maintenance of the libfarthing payments library', style(serif, 13.5, 14, muted), left, 145);
+  pages[0].line(
+    'Security review and maintenance of the libfarthing payments library',
+    style(serif, 13.5, 14, muted),
+    left,
+    145,
+  );
   pages[0].box(left, 161, right - left, 0.4, line);
   for (const [x, label, value] of [
     [left, 'Issued', '18 December 2026'],
@@ -416,29 +421,59 @@ function requirements(supportPeriod: string): Buffer {
   };
 
   section('Background', (text) => {
-    text.write('Openwissel Foundation maintains open-source software for everyday payments. Shops, clubs and wallet developers use its library, libfarthing, to create payment requests, to build and sign transactions and to check incoming payments.', body);
-    text.gap(4).write('Version 3.0 replaces the transaction builder and the key handling code. Before the release the foundation wants an independent security review, corrections for the problems that the review finds, and a maintainer for the period after acceptance.', body);
+    text.write(
+      'Openwissel Foundation maintains open-source software for everyday payments. Shops, clubs and wallet developers use its library, libfarthing, to create payment requests, to build and sign transactions and to check incoming payments.',
+      body,
+    );
+    text
+      .gap(4)
+      .write(
+        'Version 3.0 replaces the transaction builder and the key handling code. Before the release the foundation wants an independent security review, corrections for the problems that the review finds, and a maintainer for the period after acceptance.',
+        body,
+      );
   });
   section('Scope', (text) => {
-    text.write('The review covers release candidate 3.0.0-rc.2 at the commit that is named in the contract:', body).gap(2);
+    text
+      .write('The review covers release candidate 3.0.0-rc.2 at the commit that is named in the contract:', body)
+      .gap(2);
     text.item('•', 'generation, derivation and storage of keys', body, 11);
     text.item('•', 'construction and signing of transactions', body, 11);
     text.item('•', 'parsing of payment requests and other untrusted input', body, 11);
     text.item('•', 'calculation of amounts, fees and rounding', body, 11);
     text.item('•', 'build scripts and third-party dependencies', body, 11);
-    text.gap(2).write('The example applications, the website and services run by users of the library are out of scope.', body);
+    text
+      .gap(2)
+      .write('The example applications, the website and services run by users of the library are out of scope.', body);
   });
   section('Deliverables', (text) => {
     text.write('**Review plan.** Threat model, methods and order of work.', body);
-    text.gap(3).write('**Draft report.** Every finding with its severity, the affected code, steps to reproduce it and a recommended correction.', body);
-    text.gap(3).write('**Corrections.** Patches with regression tests for all findings that are rated critical or high.', body);
-    text.gap(3).write('**Final report.** Result of the retest and status of every finding. The foundation will publish it.', body);
+    text
+      .gap(3)
+      .write(
+        '**Draft report.** Every finding with its severity, the affected code, steps to reproduce it and a recommended correction.',
+        body,
+      );
+    text
+      .gap(3)
+      .write('**Corrections.** Patches with regression tests for all findings that are rated critical or high.', body);
+    text
+      .gap(3)
+      .write(
+        '**Final report.** Result of the retest and status of every finding. The foundation will publish it.',
+        body,
+      );
   });
   section('Acceptance', (text) => {
-    text.write('The foundation accepts the work in writing when all critical and high findings are corrected and retested, the test suite passes on every supported platform and the final report is complete. It answers each delivery within five working days and gives reasons when it asks for changes.', body);
+    text.write(
+      'The foundation accepts the work in writing when all critical and high findings are corrected and retested, the test suite passes on every supported platform and the final report is complete. It answers each delivery within five working days and gives reasons when it asks for changes.',
+      body,
+    );
   });
   section('Support period', (text) => {
-    text.write(`The supplier maintains the reviewed code for **${supportPeriod}** after acceptance. During this time it answers security reports within two working days, corrects defects in its own patches and updates dependencies that publish a security fix. The fixed price includes this work.`, body);
+    text.write(
+      `The supplier maintains the reviewed code for **${supportPeriod}** after acceptance. During this time it answers security reports within two working days, corrects defects in its own patches and updates dependencies that publish a security fix. The fixed price includes this work.`,
+      body,
+    );
   });
 
   cursor = new Column(pages[1], left, right - left, 104);
@@ -454,14 +489,27 @@ function requirements(supportPeriod: string): Buffer {
     text.table([106, 235], dates, body, 3.8, line);
   });
   section('Your proposal', (text) => {
-    text.write('Describe your approach, your team and your schedule. State the price, your conditions and how long the offer is valid. Name any interest that could affect your independence. Use roles instead of personal names.', body);
+    text.write(
+      'Describe your approach, your team and your schedule. State the price, your conditions and how long the offer is valid. Name any interest that could affect your independence. Use roles instead of personal names.',
+      body,
+    );
   });
   section('Price and terms', (text) => {
-    text.write('Offer one fixed price in US dollars, excluding taxes, for the complete scope and the support period. The foundation pays 40% when it approves the review plan and 60% on acceptance, each within two weeks of the invoice.', body);
-    text.gap(4).write('Patches are contributed under the licence of the library, Apache License\u00a02.0. Findings stay confidential until the foundation publishes the final report.', body);
+    text.write(
+      'Offer one fixed price in US dollars, excluding taxes, for the complete scope and the support period. The foundation pays 40% when it approves the review plan and 60% on acceptance, each within two weeks of the invoice.',
+      body,
+    );
+    text
+      .gap(4)
+      .write(
+        'Patches are contributed under the licence of the library, Apache License\u00a02.0. Findings stay confidential until the foundation publishes the final report.',
+        body,
+      );
   });
   section('Evaluation', (text) => {
-    text.write('Three members of the technical committee score every proposal on their own before they discuss it.', body).gap(6);
+    text
+      .write('Three members of the technical committee score every proposal on their own before they discuss it.', body)
+      .gap(6);
     const criteria = [
       ['35%', '**Approach**', 'Coverage of the scope, methods and evidence'],
       ['25%', '**Team**', 'Roles and experience with similar code'],
@@ -472,12 +520,26 @@ function requirements(supportPeriod: string): Buffer {
   });
   section('How to submit', (text) => {
     text.item('1', 'Open your invitation in Qalyp Proof and add one PDF file of at most two pages.', body, 14);
-    text.gap(2).item('2', 'Seal the proposal before the deadline. The deadline is sealed together with this document. The time of the Zcash block that contains your record decides whether you were on time.', body, 14);
-    text.gap(2).item('3', 'You can seal a new version until the deadline. The last version that is on time counts.', body, 14);
-    text.gap(4).write('Your browser encrypts the proposal. The foundation receives it after the round has closed.', body);
+    text
+      .gap(2)
+      .item(
+        '2',
+        'Seal the proposal before the deadline. The deadline is sealed together with this document. The time of the Zcash block that contains your record decides whether you were on time.',
+        body,
+        14,
+      );
+    text
+      .gap(2)
+      .item('3', 'You can seal a new version until the deadline. The last version that is on time counts.', body, 14);
+    text
+      .gap(4)
+      .write('Your browser encrypts the proposal. The foundation receives it after the round has closed.', body);
   });
   section('Contact', (text) => {
-    text.write('Procurement coordinator, procurement@openwissel.example. Questions and answers go to all invited suppliers.', body);
+    text.write(
+      'Procurement coordinator, procurement@openwissel.example. Questions and answers go to all invited suppliers.',
+      body,
+    );
   });
 
   for (const page of pages) page.box(left, 789, right - left, 0.4, line);
@@ -544,16 +606,41 @@ function pewterLatch(price: string): Buffer {
     'You ask for a review plan, a draft report, corrections and a final report, followed by maintenance after acceptance. We have checked the scope, the acceptance terms and the schedule in your request and accept them without changes.',
   );
   const stages = [
-    ['**Plan**', 'We agree the threat model and the exact commit with your maintainers. Key handling and transaction building come first in the review.'],
-    ['**Review**', 'Two engineers read all code in scope line by line. Fuzz tests cover every parser of untrusted input. Property tests cover amounts, fees and rounding.'],
-    ['**Report**', 'Each finding has a severity, the affected lines, steps to reproduce it and a recommended correction. You hear about a critical finding on the day we confirm it.'],
-    ['**Correct**', 'We open one pull request for each critical or high finding, with a regression test. An engineer who did not write the patch retests it.'],
-    ['**Maintain**', 'During the support period one engineer answers security reports, updates dependencies and corrects defects in our patches.'],
+    [
+      '**Plan**',
+      'We agree the threat model and the exact commit with your maintainers. Key handling and transaction building come first in the review.',
+    ],
+    [
+      '**Review**',
+      'Two engineers read all code in scope line by line. Fuzz tests cover every parser of untrusted input. Property tests cover amounts, fees and rounding.',
+    ],
+    [
+      '**Report**',
+      'Each finding has a severity, the affected lines, steps to reproduce it and a recommended correction. You hear about a critical finding on the day we confirm it.',
+    ],
+    [
+      '**Correct**',
+      'We open one pull request for each critical or high finding, with a regression test. An engineer who did not write the patch retests it.',
+    ],
+    [
+      '**Maintain**',
+      'During the support period one engineer answers security reports, updates dependencies and corrects defects in our patches.',
+    ],
   ];
   cursor.write('Approach', heading).gap(2).table([88, 392], stages, body, 6, line).gap(17);
   pairs('Team', [
-    ['Lead reviewer', 'Owns the plan and both reports. Your contact for the whole contract.', 'Cryptography engineer', 'Reviews key handling, signing and the use of random numbers.'],
-    ['Software engineer', 'Writes the tests and the corrections. Maintains the code in the support period.', 'Quality reviewer', 'Checks severity ratings and retests corrections. Takes no part in the first review.'],
+    [
+      'Lead reviewer',
+      'Owns the plan and both reports. Your contact for the whole contract.',
+      'Cryptography engineer',
+      'Reviews key handling, signing and the use of random numbers.',
+    ],
+    [
+      'Software engineer',
+      'Writes the tests and the corrections. Maintains the code in the support period.',
+      'Quality reviewer',
+      'Checks severity ratings and retests corrections. Takes no part in the first review.',
+    ],
   ]);
 
   second.line('Pewter Latch Security', style(hankenStrong, 10, 14, accent), left, 54);
@@ -581,14 +668,38 @@ function pewterLatch(price: string): Buffer {
     cursor.cells([92, 126], [stage, period], { ...body, size: 9.2 }).gap(3.2);
   }
   cursor.gap(16);
-  prose('Price and payment', 'The fixed price on page 1 is the total in US dollars, excluding taxes. It covers all deliverables, our expenses and the support period in section 5 of your request. We do not charge by the hour. You pay 40% when you approve the review plan and 60% on acceptance.');
-  prose('Communication', 'The lead reviewer sends a written status every Friday: work done, open questions and the plan for the next week. Findings travel through your private issue tracker and never by email.');
+  prose(
+    'Price and payment',
+    'The fixed price on page 1 is the total in US dollars, excluding taxes. It covers all deliverables, our expenses and the support period in section 5 of your request. We do not charge by the hour. You pay 40% when you approve the review plan and 60% on acceptance.',
+  );
+  prose(
+    'Communication',
+    'The lead reviewer sends a written status every Friday: work done, open questions and the plan for the next week. Findings travel through your private issue tracker and never by email.',
+  );
   pairs('Conditions', [
-    ['Access', 'We need access to the private issue tracker and one maintainer who can answer questions.', 'Changes', 'Work outside the scope starts after you approve a written quote.'],
-    ['Confidentiality', 'We share findings only with the people you name until you publish the final report.', 'Licence', 'We contribute patches and tests under Apache License\u00a02.0.'],
-    ['Independence', 'We have no financial interest in libfarthing or in products that use it.', 'Liability', 'Our liability is limited to the total price, except for intent and gross negligence.'],
+    [
+      'Access',
+      'We need access to the private issue tracker and one maintainer who can answer questions.',
+      'Changes',
+      'Work outside the scope starts after you approve a written quote.',
+    ],
+    [
+      'Confidentiality',
+      'We share findings only with the people you name until you publish the final report.',
+      'Licence',
+      'We contribute patches and tests under Apache License\u00a02.0.',
+    ],
+    [
+      'Independence',
+      'We have no financial interest in libfarthing or in products that use it.',
+      'Liability',
+      'Our liability is limited to the total price, except for intent and gross negligence.',
+    ],
   ]);
-  prose('Validity', 'This proposal is valid until 29 January 2027. We can start on 18 January 2027 if the contract is signed by 13 January. Questions go to the lead reviewer, proposals@pewterlatch.example.');
+  prose(
+    'Validity',
+    'This proposal is valid until 29 January 2027. We can start on 18 January 2027 if the contract is signed by 13 January. Questions go to the lead reviewer, proposals@pewterlatch.example.',
+  );
   for (const [x, party, signer] of [
     [left, 'For Pewter Latch Security', 'Managing engineer'],
     [left + 251.28, 'For Openwissel Foundation', 'Name, role and date'],
@@ -652,7 +763,10 @@ function ninthMeadow(price: string): Buffer {
   second.line(price, style(spectralStrong, 17, 17, accent), right, annex.y, 'right');
   second.box(left, annex.y + 8, right - left, 0.6, accent);
   annex.gap(27);
-  annex.write('The price excludes taxes and includes all expenses. We accept payment as you propose: 40% when you approve the review plan and 60% on acceptance.', body);
+  annex.write(
+    'The price excludes taxes and includes all expenses. We accept payment as you propose: 40% when you approve the review plan and 60% on acceptance.',
+    body,
+  );
   annex.gap(22).write('Terms', heading).gap(1);
   for (const [index, term] of [
     'We contribute patches and tests under Apache License\u00a02.0 and keep findings confidential until you publish the final report.',
@@ -665,7 +779,11 @@ function ninthMeadow(price: string): Buffer {
   }
 
   footers(pages, note, left, right);
-  return writePdf(pages, { title: `Proposal for ${REFERENCE}`, author: 'Ninth Meadow Cooperative', date: PROPOSAL_DATE });
+  return writePdf(pages, {
+    title: `Proposal for ${REFERENCE}`,
+    author: 'Ninth Meadow Cooperative',
+    date: PROPOSAL_DATE,
+  });
 }
 
 // Stilling Well Labs: proposal in two columns ------------------------------------------------
@@ -693,7 +811,12 @@ function stillingWell(price: string): Buffer {
   first.line('Review, tests and maintenance for libfarthing 3.0', style(plexStrong, 19, 24, '#ffffff'), left, 96);
   first.line(`Proposal to Openwissel Foundation, ${REFERENCE}`, style(plex, 10, 14, pale), left, 117);
   const top = new Column(first, left, right - left, 178);
-  top.write('We combine a manual review with tests that keep running after the contract ends. You receive a corrected library and the test suite that checks it on every later change.', style(plex, 12, 18, ink)).gap(15);
+  top
+    .write(
+      'We combine a manual review with tests that keep running after the contract ends. You receive a corrected library and the test suite that checks it on every later change.',
+      style(plex, 12, 18, ink),
+    )
+    .gap(15);
 
   const one = new Column(first, left, half, top.y);
   section(
@@ -757,7 +880,12 @@ function stillingWell(price: string): Buffer {
   section(wide, 'Price');
   second.line(price, style(plexStrong, 25, 25, ink), left, wide.y + 17);
   const terms = new Column(second, left + 150, right - left - 150, wide.y + 5);
-  terms.write('Fixed total in US dollars for work packages 1 to 6, excluding taxes. Expenses are included. The test suite is the largest part of the work and stays with you. You pay 40% when you approve the review plan and 60% on acceptance.', body).gap(22);
+  terms
+    .write(
+      'Fixed total in US dollars for work packages 1 to 6, excluding taxes. Expenses are included. The test suite is the largest part of the work and stays with you. You pay 40% when you approve the review plan and 60% on acceptance.',
+      body,
+    )
+    .gap(22);
   const three = new Column(second, left, half, terms.y);
   section(
     three,
@@ -802,7 +930,10 @@ function brassPlummet(price: string): Buffer {
   page.box(0, 0, 196, PAGE.height, tint);
   const facts = new Column(page, 40, 136, 64);
   facts.write('Brass Plummet Engineering', style(serifStrong, 15, 19, accent)).gap(34);
-  facts.write('Fixed price', note).gap(16).write(price, style(serifStrong, 25, 17, ink));
+  facts
+    .write('Fixed price', note)
+    .gap(16)
+    .write(price, style(serifStrong, 25, 17, ink));
   facts.write('US dollars, excluding taxes', note).gap(16);
   for (const [label, value] of [
     ['For', 'Openwissel Foundation'],
@@ -814,17 +945,34 @@ function brassPlummet(price: string): Buffer {
     ['Contact', 'Principal engineer quotes@brassplummet.example'],
   ] as const) {
     page.box(facts.x, facts.y - 11, facts.width, 0.5, line);
-    facts.gap(3).write(label, note).gap(1).write(value, { ...body, size: 9.2 }).gap(8);
+    facts
+      .gap(3)
+      .write(label, note)
+      .gap(1)
+      .write(value, { ...body, size: 9.2 })
+      .gap(8);
   }
 
   const text = new Column(page, left, right - left, 64);
   text.write('Quotation', { ...note, size: 10, leading: 23 });
   text.write('Security review and maintenance of libfarthing', style(serifStrong, 19, 24, ink)).gap(16);
   for (const [title, paragraph] of [
-    ['What we offer', 'We are two engineers. We do the review, the corrections and the support ourselves, so the person who finds a problem also explains it to your maintainers. All deliverables in section 3 of your request are included.'],
-    ['Where we read everything', 'We read the new transaction builder and the new key handling code line by line. They changed most in version 3.0, and a mistake there can cost users money.'],
-    ['Where we sample', 'For the other areas in scope we combine static analysis and fuzz tests with manual checks of selected functions. The report lists every file with the depth of its review, so you can see what we did not read in full.'],
-    ['Team', '**Principal engineer:** plan, review of key handling and signing, both reports, your contact. **Second engineer:** review of the other areas, tests, support. Each of us retests the patches that the other wrote.'],
+    [
+      'What we offer',
+      'We are two engineers. We do the review, the corrections and the support ourselves, so the person who finds a problem also explains it to your maintainers. All deliverables in section 3 of your request are included.',
+    ],
+    [
+      'Where we read everything',
+      'We read the new transaction builder and the new key handling code line by line. They changed most in version 3.0, and a mistake there can cost users money.',
+    ],
+    [
+      'Where we sample',
+      'For the other areas in scope we combine static analysis and fuzz tests with manual checks of selected functions. The report lists every file with the depth of its review, so you can see what we did not read in full.',
+    ],
+    [
+      'Team',
+      '**Principal engineer:** plan, review of key handling and signing, both reports, your contact. **Second engineer:** review of the other areas, tests, support. Each of us retests the patches that the other wrote.',
+    ],
   ] as const) {
     text.write(title, heading).write(paragraph, body).gap(12);
   }
@@ -836,10 +984,19 @@ function brassPlummet(price: string): Buffer {
     ['12 March', 'Final report, one week before your date'],
   ];
   text.write('Schedule', heading).gap(1).table([134, 187], schedule, body, 3.6, line).gap(14);
-  text.write('Terms', heading).write('You pay 40% when you approve the review plan and 60% on acceptance. The price includes the support period in section 5 of your request. We contribute patches under Apache License\u00a02.0. Findings stay confidential until you publish the final report. Extra work starts after a written order. We have no financial interest in libfarthing or in products that use it.', body);
+  text
+    .write('Terms', heading)
+    .write(
+      'You pay 40% when you approve the review plan and 60% on acceptance. The price includes the support period in section 5 of your request. We contribute patches under Apache License\u00a02.0. Findings stay confidential until you publish the final report. Extra work starts after a written order. We have no financial interest in libfarthing or in products that use it.',
+      body,
+    );
 
   footers([page], note, left, right);
-  return writePdf([page], { title: `Quotation for ${REFERENCE}`, author: 'Brass Plummet Engineering', date: PROPOSAL_DATE });
+  return writePdf([page], {
+    title: `Quotation for ${REFERENCE}`,
+    author: 'Brass Plummet Engineering',
+    date: PROPOSAL_DATE,
+  });
 }
 
 // Build --------------------------------------------------------------------------------------

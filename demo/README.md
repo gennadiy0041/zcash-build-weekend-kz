@@ -12,28 +12,28 @@ A complete bidding round that was recorded on Zcash testnet on 19 December 2026.
 
 ## What happened in the round
 
-The deadline was 19 December 2026, 10:44:00 UTC. Times are the times of the blocks, in UTC.
+The deadline was 19 December 2026, 14:45:00 UTC. Times are the times of the blocks, in UTC.
 
 | Party | Bid | Block | Time | Transaction | Result |
 | --- | --- | --- | --- | --- | --- |
-| Openwissel Foundation | The requirements | 4,762,022 | 10:03:50 | [`ee35556d…`](https://testnet.zecblock.com/tx/ee35556d6891dbc09e99bde761e8ac01ff67a35300a5801f46c59fc69821ca57) | Sealed 40 minutes before the deadline |
-| Pewter Latch Security | $15,000 | 4,762,031 | 10:09:12 | [`6d11f18f…`](https://testnet.zecblock.com/tx/6d11f18fdb66260741db40857ff596af4a1e90206145bcc6a9c384598e194b1e) | On time |
-| Ninth Meadow Cooperative | $15,600 | 4,762,040 | 10:13:09 | [`5071996e…`](https://testnet.zecblock.com/tx/5071996ef9a75fa06ae4856458bcce0db8b8babce03c4285266bcff61591707f) | Replaced by the next one |
-| Stilling Well Labs | $17,800 | 4,762,055 | 10:18:12 | [`5c1a51c5…`](https://testnet.zecblock.com/tx/5c1a51c58a18e533d58b800a7a08d9872950af13d41b44c15f2c98b70a99accd) | On time |
-| Ninth Meadow Cooperative | $14,200 | 4,762,072 | 10:24:06 | [`a1c2d1c2…`](https://testnet.zecblock.com/tx/a1c2d1c2589290f07506f1fe4e768e5499e1109a0e54459cc3982340c9f88255) | On time, this one counts |
-| Brass Plummet Engineering | $12,900 | 4,762,454 | 12:54:44 | [`439ef54b…`](https://testnet.zecblock.com/tx/439ef54bec4425c7f53a94c0ce6da00e103b1c0c3cf3ea97c840fe2f466be622) | 2 h 10 min late |
+| Openwissel Foundation | The requirements | 4,762,673 | 14:22:53 | [`b6c7cab7…`](https://testnet.zecblock.com/tx/b6c7cab77db31bfaf4dde3c1c39fbcfb10613394388d54dc16bdcc51c3f33c88) | Sealed 22 min 7 s before the deadline |
+| Pewter Latch Security | $15,000 | 4,762,678 | 14:25:34 | [`bd42efee…`](https://testnet.zecblock.com/tx/bd42efeeb3068de358ea5c5eda2ca153a1e1cd919e30581a0efc88cb0bc49958) | On time |
+| Ninth Meadow Cooperative | $15,600, version 1 | 4,762,684 | 14:28:01 | [`624c0574…`](https://testnet.zecblock.com/tx/624c057457e95473b18936d0fa075b7153a8d55a0c9f2cdc7d980a164198430f) | Replaced by version 2 |
+| Stilling Well Labs | $17,800 | 4,762,694 | 14:31:35 | [`0f1247ff…`](https://testnet.zecblock.com/tx/0f1247ff647aeeb44f31841f03a1548de22de0bae7fc58929db2082376210fa4) | On time |
+| Ninth Meadow Cooperative | $14,200, version 2 | 4,762,703 | 14:35:34 | [`256007bd…`](https://testnet.zecblock.com/tx/256007bd8e242bd7341e1b1b7ec6529c396f662aa10a499a2f604a2ca6ae3998) | On time, this one counts |
+| Brass Plummet Engineering | $12,900 | 4,762,739 | 14:52:22 | [`98a1b195…`](https://testnet.zecblock.com/tx/98a1b19557ba0b390fa5894ced37299c895a898d81454947e02205119930681e) | 7 min 22 s late |
 | Linseed Row Audits | Accepted the invitation and sent nothing | | | | No record |
 
-The chain closed the round at block 4,762,132. The late supplier had accepted the invitation and prepared the bid before the deadline, but paid for the record from an own wallet only afterwards. No server of ours can prevent that, and the block time shows it.
+The chain closed the round at block 4,762,731. The late supplier had accepted the invitation and prepared the bid before the deadline, but paid for the record from an own wallet only afterwards. No server of ours can prevent that, and the block time shows it.
 
 A block explorer shows only that a shielded transaction took place. The address, the amount and the memo become readable with the audit key of the round.
 
 ## Check it with a wallet that is not ours
 
-Wallet software that can import a testnet viewing key sees the same six records. We did it with [zcash-devtool](https://github.com/zcash/zcash-devtool) of the Zcash project, which contains no code of ours. The audit key is the value of `auditKey.viewingKey` in [`round/round-receipt.json`](round/round-receipt.json):
+Wallet software that can import a testnet viewing key sees the same six records. We did it with [zcash-devtool](https://github.com/zcash/zcash-devtool) of the Zcash project, which contains no code of ours. The audit key is the value of `auditKey` in [`round/round-receipt.json`](round/round-receipt.json):
 
 ```bash
-zcash-devtool wallet -w audit init-fvk --name audit --fvk <audit key> --birthday 4762005
+zcash-devtool wallet -w audit init-fvk --name audit --fvk <audit key> --birthday 4762660
 zcash-devtool wallet -w audit sync
 zcash-devtool wallet -w audit enhance
 zcash-devtool wallet -w audit list-tx
@@ -42,19 +42,19 @@ zcash-devtool wallet -w audit list-tx
 It prints the six transactions of the table with their blocks, times and memos, for example for the quote of Pewter Latch Security:
 
 ```
-6d11f18fdb66260741db40857ff596af4a1e90206145bcc6a9c384598e194b1e
-     Mined: 4762031 (2026-12-19 10:09:12.0 +00:00:00)
-  Output 0 (Ironwood)
+bd42efeeb3068de358ea5c5eda2ca153a1e1cd919e30581a0efc88cb0bc49958
+     Mined: 4762678 (2026-12-19 14:25:34.0 +00:00:00)
+  Output 1 (Ironwood)
     Value:   0.00010000 TAZ
-    Memo: Memo::Text("QP1.B.4m4Cq6qEKDR1vCKlXW6p_nFw1WPVMXBQ7FLtyY5-3E0.eAKof5ALBmBdWaRWSF9F6arQfQOG0KrXwubHGLQPr1o.8Knuyb…")
+    Memo: Memo::Text("QP1.B.1.p5r_IvDOMa3TZ8ndwCig3cA-UPfoQOYMZ5aGndaiK_E.j1VWKtWqi_QiNAPfYMtDxPovtCA6VUPvsR5meRWZzlI.7SZPy1…")
 ```
 
-`eAKof5AL…` is the seal that `npm run verify` computes from the original quote.
+`j1VWKtWq…` is the seal that `npm run verify` computes from the original quote.
 
 A receipt normally stays private, because it contains the random salt of the seal and the audit key of the round. These receipts are published on purpose, so that everybody can repeat the checks.
 
 ## How it was made
 
-[`build-documents.ts`](build-documents.ts) writes the PDF files. Running it again gives the same bytes. [`record-round.ts`](record-round.ts) plays the buyer and the five suppliers through the same client code as the website, pays for the round like a customer, sends real transactions and saves the receipts. Nothing in `round` was written by hand.
+[`build-documents.ts`](build-documents.ts) writes the PDF files. Running it again gives the same bytes. [`record-round.ts`](record-round.ts) plays the buyer and the five suppliers through the same client code as the website, sends real transactions and saves the receipts. Nothing in `round` was written by hand.
 
 Do not change the documents. The smallest change breaks the seals, which is the point of the whole project.
