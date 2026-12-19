@@ -6,8 +6,6 @@ Qalyp Proof runs sealed competitive bidding for teams that buy work from outside
 
 ![The start page. One changed character, $19,000 instead of $15,000, gives a completely different seal.](docs/images/start-page.png)
 
-> Work in progress until submission. The sample round in `demo/round` is being recorded on testnet on 19 December 2026 and is added when it has closed.
-
 | | |
 | --- | --- |
 | **Category** | III. Records & Verification |
@@ -35,9 +33,11 @@ npm run verify -- demo/round/quote-receipt.json demo/documents/modified/proposal
 npm run verify -- demo/round/round-receipt.json --records
 ```
 
-The first command ends with **VERIFIED**, the second with **CHANGED AFTER SEALING**. Both read the same record from Zcash testnet at that moment. The round, its documents and its receipts are in [`demo`](demo). The organisations are invented, the transactions are real.
+The first command says **VERIFIED**, the second **CHANGED AFTER SEALING**, and the third lists six records, one of them late. All of them read Zcash testnet at that moment. The round, its documents and its receipts are in [`demo`](demo). The organisations are invented, the transactions are real.
 
-To see the same in the browser, continue with [Installation](#4-installation) and open the page "Demonstration".
+The same is on the page "Demonstration" of the application, see [Installation](#4-installation):
+
+![The page Demonstration. The quote with $19,000 has the same name and size as the sealed one, and the result is: Changed after sealing.](docs/images/demonstration.png)
 
 ## 1. Team
 
@@ -77,7 +77,14 @@ A result never is a single score. It answers four questions separately, and ever
 
 ### What works now
 
-Everything above, end to end, on testnet. Also: replaced, late, missing, conflicting and forged records are recognised, proposals can be released automatically or opened by the supplier, records can be paid by our relay or from any wallet with a payment link, reports can be exported as PDF and JSON, rounds can be paid in shielded ZEC, and an optional AI review finds unclear terms before sealing. After a restart or the loss of the database, receipts still verify from the chain.
+Everything above, end to end, on testnet. Also:
+
+* Replaced, late, missing, conflicting and forged records are recognised. [docs/SECURITY.md](docs/SECURITY.md#attacks-with-a-regression-test) lists the attacks that we tried, each with a test.
+* Proposals are released automatically after closing, or the supplier keeps them and opens them in person.
+* Records are paid by our relay, or from any wallet with a payment link.
+* Reports can be exported as PDF and JSON, for one bid or for a whole round.
+* Rounds can be paid in shielded ZEC, and an optional AI review finds unclear terms before sealing.
+* After a restart or the loss of the database, receipts still verify from the chain.
 
 ## 3. Zcash integration
 
@@ -93,7 +100,7 @@ A database proves what its owner says. The owner can change an entry, or the clo
 | One ZIP 32 account for each round | Every record of a round arrives in one inbox, so a supplier cannot hide a second version | [setup.ts](src/cli/setup.ts), [records.ts](src/protocol/records.ts) |
 | Unified full viewing keys, watch-only wallet | The server and the auditor read records but can never spend. The viewing key of a round is released to its suppliers after closing | [reader.ts](src/server/chain/reader.ts), [audit.ts](src/server/chain/audit.ts) |
 | Block times and the median-time rule of consensus | Decide whether a bid was on time and when the round is closed | [clock.ts](src/server/chain/clock.ts) |
-| Disclosure of a single output, after the idea of ZIP 311 | A receipt proves to anyone that this one record reached the buyer's address, without a viewing key | [disclosure](src/disclosure) |
+| Disclosure of a single output, after the idea of ZIP 311 | A receipt proves to anyone that this one record reached the buyer's address, and that the buyer sealed the deadline, without a viewing key | [disclosure](src/disclosure) |
 | Payment links and QR codes, ZIP 321 | Parties can pay for their own records. Customers pay for rounds | [zip321.ts](src/protocol/zip321.ts) |
 | A fresh diversified address for each order | Payments are matched by address, and two customers cannot be linked | [billing.ts](src/server/billing.ts) |
 
@@ -173,8 +180,8 @@ With Docker: `docker build -t qalyp-proof .` and `docker run -p 8787:8787 -v qal
 
 | Command | What it checks | Expected result |
 | --- | --- | --- |
-| `npm test` | About 150 tests without network: protocol, encryption, complete rounds over HTTP with a controllable clock, restarts, payments, the published sample round | All pass in about 10 seconds |
-| `npm run test:live` | Reads the sample round from the real testnet with its audit key and with a delivery proof. Spends nothing | 3 tests pass in less than a minute |
+| `npm test` | About 200 tests without network: protocol, encryption, complete rounds over HTTP with a controllable clock, restarts, payments, attacks, the published sample round | All pass in about 10 seconds |
+| `npm run test:live` | Reads the sample round from the real testnet with its audit key and with delivery proofs. Spends nothing | 3 tests pass in less than a minute |
 | `npm run typecheck` | TypeScript in strict mode | No output |
 
 ### By hand, without coins
@@ -203,7 +210,18 @@ Open **Demonstration** and try each trick. Every result compares a file with a r
 
 ### Records of the sample round on testnet
 
-The transaction IDs of the sample round are listed here as soon as the round has closed.
+Deadline: 19 December 2026, 10:44:00 UTC. The chain closed the round at block 4,762,132.
+
+| Record | Block | Transaction | Result |
+| --- | --- | --- | --- |
+| Requirements of the buyer | 4,762,022 | [`ee35556d6891dbc09e99bde761e8ac01ff67a35300a5801f46c59fc69821ca57`](https://testnet.zecblock.com/tx/ee35556d6891dbc09e99bde761e8ac01ff67a35300a5801f46c59fc69821ca57) | Sealed 40 minutes before the deadline |
+| Quote of $15,000 | 4,762,031 | [`6d11f18fdb66260741db40857ff596af4a1e90206145bcc6a9c384598e194b1e`](https://testnet.zecblock.com/tx/6d11f18fdb66260741db40857ff596af4a1e90206145bcc6a9c384598e194b1e) | On time |
+| Second supplier, first version | 4,762,040 | [`5071996ef9a75fa06ae4856458bcce0db8b8babce03c4285266bcff61591707f`](https://testnet.zecblock.com/tx/5071996ef9a75fa06ae4856458bcce0db8b8babce03c4285266bcff61591707f) | Replaced |
+| Third supplier | 4,762,055 | [`5c1a51c58a18e533d58b800a7a08d9872950af13d41b44c15f2c98b70a99accd`](https://testnet.zecblock.com/tx/5c1a51c58a18e533d58b800a7a08d9872950af13d41b44c15f2c98b70a99accd) | On time |
+| Second supplier, final version | 4,762,072 | [`a1c2d1c2589290f07506f1fe4e768e5499e1109a0e54459cc3982340c9f88255`](https://testnet.zecblock.com/tx/a1c2d1c2589290f07506f1fe4e768e5499e1109a0e54459cc3982340c9f88255) | On time, this one counts |
+| Fourth supplier | 4,762,454 | [`439ef54bec4425c7f53a94c0ce6da00e103b1c0c3cf3ea97c840fe2f466be622`](https://testnet.zecblock.com/tx/439ef54bec4425c7f53a94c0ce6da00e103b1c0c3cf3ea97c840fe2f466be622) | 2 h 10 min late |
+
+An explorer shows that these transactions exist, but not what is in them. The memos open with the public audit key of the round. [demo/README.md](demo/README.md#check-it-with-a-wallet-that-is-not-ours) shows how to read the same six records with zcash-devtool, a wallet that contains no code of ours.
 
 ## 7. Project limitations
 

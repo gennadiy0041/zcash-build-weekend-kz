@@ -101,7 +101,7 @@ gross margin  = (price - costs) / price
 
 **Network.** Each record sends 10,000 zatoshi to the round's own address. We count it as spent, because moving it later would be visible to everyone who holds the round's read-only key. The network fee is another 10,000 zatoshi, measured on our first three testnet records on 19 December 2026. The usual fee today is 2,000 zatoshi [[43]][s43], but our wallet library still pays the older rate. At the new rate the network cost of the base round would fall to $0.90.
 
-**AI review.** It is sold separately for $2. A one-page document needs about 1,800 input and 1,500 output tokens and costs $0.02. The largest request needs about 8,900 and 4,000 tokens and costs $0.07. The rates are the highest that Overpay lists for Claude Sonnet, plus its 20% markup [[44]][s44]. The token counts are an estimate: four characters per token, plus 30% for the current tokenizer [[45]][s45]. By default the code caps every call at $0.25, which would still leave a margin of 87.5%.
+**AI review.** It is sold separately for $2. We measured it on 19 December 2026 with four pages of requirements: two delivered reviews cost $0.03 and $0.07, and one unusable answer cost $0.06 ([details](OVERPAY.md#does-it-earn-more-than-it-costs)). The charges agree to the cent with the formula above, which uses the highest rates that Overpay lists for Claude Sonnet, plus its 20% markup [[44]][s44]. The largest possible request has about 8,900 input tokens, estimated with four characters per token plus 30% for the current tokenizer [[45]][s45], and at most 9,000 output tokens. It would cost $0.13. By default the code caps every call at $0.25, which would still leave a margin of 87.5%.
 
 | ZEC price | Base round, 11 records | Gross margin | Largest round, 101 records | Gross margin |
 |---|---|---|---|---|
@@ -125,7 +125,7 @@ Development, sales, legal work, taxes and the cost of converting ZEC into dollar
 |---|---|---|
 | Free rounds are used to spend our coins | 3 suppliers with 10 versions each, so at most 31 records or $4.24 per free round. By default the relay pays for at most 200 records in 24 hours, which is $27.36. Rate limits per network address. When the limit is reached or the relay wallet is empty, users can pay for their own records. | A new browser workspace gets a new free round. Paid rounds share the daily limit with free ones, so heavy free use could leave suppliers in a paid round without a sponsored record. |
 | The ZEC price moves | A paid round has at most 101 records. Prices are set in dollars and converted when an order is created. | Orders do not expire, so an old quote can be paid after ZEC falls. If no exchange answers and no earlier rate is known, the server uses a fixed $680 per ZEC. Revenue also stays in ZEC until we convert it. |
-| AI reviews cost more than planned | Payment first, 24,000 characters in, 4,000 tokens out, $0.25 per call by default, three attempts a day per order. | An answer that we cannot read still costs us, up to $0.75 a day per order. |
+| AI reviews cost more than planned | Payment first, 24,000 characters in, 9,000 tokens out, $0.25 per call by default, three attempts a day per order. | An answer that we cannot read still costs us, up to $0.75 a day per order. It happened once in our first three calls. |
 | The server is broken into | The server works with viewing keys for billing and round addresses. With the spending seed offline, a thief could spend only the relay wallet and the prepaid AI credit. | The operator has to move that seed offline after setup. The code asks for this but does not enforce it. |
 | Storage grows | 10 MB per sealed package. While a round is open, every sealed version is kept, which can reach about 1 GB for a paid round. After closing, only the valid bid of each supplier is kept, so at most 11 packages or about 110 MB. | Closed rounds have no deletion date. |
 
@@ -140,7 +140,7 @@ A new installation has 128 round addresses, and an address is never used for two
 - **Payment.** Buyers can pay only in shielded ZEC, and we do not know how many would. Cards through Paddle would cost 5% plus $0.50 [[50]][s50], which is $2.95 per round and would lower the margin to about 64%.
 - **Open source.** The code is under the MIT licence, and a server can run with billing switched off. Anyone can host the product without paying us, so buyers would pay for our hosting, the network cost and support, not for the software.
 - **Evidence.** We have no legal opinion on how a court would treat a record on Zcash.
-- **Costs.** Support time, hosting share and token counts are estimates. No round has run on mainnet.
+- **Costs.** Support time and hosting share are estimates. The cost of an AI review rests on three calls. No round has run on mainnet.
 
 ### The next three experiments
 

@@ -78,6 +78,8 @@ sequenceDiagram
 
 **Viewing keys on the server, spending keys outside.** `npm run setup` derives all accounts from a seed in `offline/registry-seed.json`. The server never reads this file, so it can be moved away. A thief on the server could spend the small relay wallet and nothing else.
 
+**A record is sent until it is too late, not a fixed number of times.** When a payment fails, the relay waits 10 seconds, then 20, 40 and so on up to 5 minutes, and repeats it until the deadline of the round. Each record has an idempotency key, and a transaction that was sent is recognised on the chain, so a restart does not pay twice. Meanwhile the page offers a payment link for any other wallet.
+
 **The chain closes the round, not our clock.** The server keeps proposals locked until the median time of the last 11 blocks reaches the deadline ([`clock.ts`](../src/server/chain/clock.ts)). After that, consensus rules out any further on-time block.
 
 **Polling instead of events.** The monitor reads new blocks every 8 seconds and the pages ask every 6 seconds. With blocks every 25 seconds on testnet this is fast enough, and it survives restarts and lost connections without extra code.
@@ -101,10 +103,11 @@ All of this lives in `QALYP_DATA_DIR`, outside version control.
 
 | Folder | What it covers |
 | --- | --- |
-| `tests/protocol` | Commitment, memo format, signatures, rules of a round, every verdict, encryption, ZIP 321 |
+| `tests/protocol` | Commitment (with a vector from an independent Python program), memo format, signatures, rules of a round, every verdict, encryption, ZIP 321. `attacks.test.ts` repeats the attacks listed in [SECURITY.md](SECURITY.md) |
 | `tests/disclosure` | Delivery proofs against official Zcash test vectors and real testnet transactions |
 | `tests/server` | Complete rounds over HTTP, restarts, late and replaced bids, access rights, payments, the relay, abuse limits. A canary test searches all traffic, the database and the chain for readable words of the deal |
 | `tests/client` | PDF reports |
-| `tests/live` | The same against the real testnet. Run by hand, because it needs the network |
+| `tests/demo` | The published sample round: its receipts, files and saved evidence give the verdicts that the README names |
+| `tests/live` | The sample round again, read from the real testnet with the audit key and with delivery proofs. Run with `npm run test:live`, because it needs the network |
 
-Server tests use a chain with a controllable clock ([`test-server.ts`](../tests/support/test-server.ts)). It exists only in the test folder. The product has no simulated mode.
+Server tests use a chain with a controllable clock ([`test-server.ts`](../tests/support/test-server.ts)). Where a test needs real transactions, [`shielded-chain.ts`](../tests/support/shielded-chain.ts) builds them with the note encryption of Zcash. Both exist only in the test folder. The product has no simulated mode.

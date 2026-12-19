@@ -11,6 +11,7 @@ Version `qalyp-proof/1`, Zcash testnet. This page describes everything that anot
 | Commitment ("seal") | Computed from manifest and salt | Encrypted memo on Zcash |
 | Record | Commitment, public key and signature | Encrypted memo on Zcash |
 | Receipt | Manifest, salt and record | File of the party that sealed |
+| Round seal | The buyer's record with its delivery proof | Part of every bid receipt |
 | Delivery proof | Round viewing key | Added to the receipt when the record is in a block |
 | Audit key | Viewing key of one round | Released to the suppliers when the round has closed |
 
@@ -41,6 +42,8 @@ A manifest is the exact statement that a party seals. File names, sizes and fing
 ```
 
 Because a bid contains the commitment of the round, it is tied to one exact version of the requirements and to one deadline.
+
+The signing key of the buyer is derived for each round from its record address. A record that was signed for one round is therefore worthless in another one, and nobody can connect two rounds of a buyer by the key.
 
 ## 3. Commitment
 
@@ -82,11 +85,12 @@ Whoever has the audit key can derive the address from it and scan the chain. Thi
 [`records.ts`](../src/protocol/records.ts) reads every memo at the address in the order of the chain and applies these rules:
 
 1. A memo counts only if it has the exact format and a valid signature.
-2. The first round record with the expected commitment seals the round. Other valid round records at the same address show that the buyer sealed another version. The report marks this as a conflict.
-3. A bid record counts only if it names the commitment of this round.
+2. The first round record with the commitment, the deadline and the key of the buyer seals the round. Another round record with the same key shows that the buyer sealed a second version. The report marks this as a conflict. Round records with any other key are ignored, because everybody who knows the address can send one.
+3. A bid record counts only if it names the commitment of this round, and only if it is not signed with the key of the buyer.
 4. A memo that appears again is ignored. Repeating an old record cannot bring a replaced bid back.
 5. A bid is on time when the time in the header of its block is not later than the deadline.
-6. The latest on-time bid of a key is the one that counts. Earlier ones are shown as replaced, later ones as late.
+6. The latest on-time bid of a key is the one that counts. Earlier ones are shown as replaced, later ones as late. "Latest" means the order of the chain, not the block times, because the times of neighbouring blocks may go backwards.
+7. A bid is never called verified while the record of rule 2 is missing. Otherwise a receipt could claim any deadline.
 
 ## 7. The clock
 
@@ -106,13 +110,14 @@ A result is called settled after 10 confirmations. Zcash has no absolute finalit
   "network": "testnet",
   "opening": { "manifest": { … }, "salt": "…" },
   "round": { "manifest": { … }, "salt": "…" },   // bids only
+  "roundSeal": { "memo": "QP1.R.…", "delivery": { … } },   // bids only: the buyer's record
   "memo": "QP1.B.…",
   "delivery": { "txid": "…", "pool": "ironwood", "actionIndex": 0, "esk": "…" },
   "auditKey": { "viewingKey": "uviewtest1…", "fromHeight": 4761900 }
 }
 ```
 
-`delivery` is `null` until the record is in a block. `auditKey` is `null` until the round has closed. The receipt contains the salt, so anybody who holds it can confirm the contents. Keep it private until you want to show the bid.
+`delivery` is `null` until the record is in a block. `auditKey` is `null` until the round has closed. `roundSeal` lets somebody without a viewing key check that the buyer really sealed the deadline that the bid answers. The receipt contains the salt, so anybody who holds it can confirm the contents. Keep it private until you want to show the bid.
 
 ## 9. Delivery proof
 
@@ -123,7 +128,11 @@ A supplier must be able to show that a record reached the buyer's address withou
 3. recompute the ephemeral key and the note commitment, and compare them with the transaction;
 4. read the amount and the memo.
 
-No other output, address or record becomes visible. The idea follows ZIP 311 and the draft that extends it to Orchard and Ironwood ([zcash/zips#1406](https://github.com/zcash/zips/pull/1406)). It is **not** a complete ZIP 311 payment disclosure, because it does not prove who sent the payment. The TypeScript implementation is new, tested against the official Zcash test vectors and against real testnet transactions, and has not been audited.
+No other output, address or record becomes visible. A complete check of a bid without a viewing key opens two outputs this way: the record of the bid and the record of the buyer in `roundSeal`. Because anybody can send a known memo again, a proof may also open a later copy of the same record. The first one still decides about the deadline.
+
+Without a viewing key nobody can see whether the supplier sealed another version. The report says so.
+
+The idea follows ZIP 311 and the draft that extends it to Orchard and Ironwood ([zcash/zips#1406](https://github.com/zcash/zips/pull/1406)). It is **not** a complete ZIP 311 payment disclosure, because it does not prove who sent the payment. The TypeScript implementation is new, tested against the official Zcash test vectors and against real testnet transactions, and has not been audited.
 
 ## 10. Encryption between the parties
 
@@ -133,22 +142,36 @@ No other output, address or record becomes visible. The idea follows ZIP 311 and
 | Proposal with receipt | HPKE, RFC 9180 (X25519, HKDF-SHA-256, AES-256-GCM), to the key in the sealed round manifest | The buyer |
 | Titles, supplier names, links | AES-256-GCM with a key derived from the workspace secret | The buyer's browser |
 
+A proposal opens only together with the receipt of exactly that bid. The buyer's browser compares both with the record that counts on Zcash, so a supplier cannot hand over the receipt of another bid or an older version without the buyer noticing.
+
 All keys are derived with HKDF-SHA-256 from one 32-byte secret per role, with a separate label for each purpose ([`keys.ts`](../src/protocol/keys.ts)). The signing key of a supplier is created in the supplier's browser and does not depend on the invitation. The buyer, who wrote the invitation, cannot sign in the supplier's name.
 
 ## 11. Verification
 
-[`verify.ts`](../src/protocol/verify.ts) is a pure function of three inputs: the receipt, the fingerprints of the files at hand, and the memos that a viewing key or a delivery proof reads from Zcash. It answers four questions separately:
+[`verify.ts`](../src/protocol/verify.ts) is a pure function of three inputs: the receipt, the fingerprints of the files at hand, and the memos that a viewing key or delivery proofs read from Zcash. It answers four questions separately:
 
 | Check | Question | Inputs |
 | --- | --- | --- |
-| Document integrity | Are the files byte for byte the sealed ones? | Files, receipt |
+| Document integrity | Are the files byte for byte the sealed ones? Is there a file that was never sealed? | Files, receipt |
 | Blockchain inclusion | Is the record in a block, and how deep? Does the delivery proof open it? | Zcash |
-| Deadline compliance | Is the time of that block before the sealed deadline? Is this the version that counts? | Zcash, receipt |
+| Deadline compliance | Did the buyer seal this deadline? Is the time of the block before it? Is this the version that counts? | Zcash, receipt |
 | Identity | Did the key that accepted the invitation sign the record? | Signature, server |
 
-Identity never gets more than a pass with a note, because nobody has verified which person or company holds the key.
+Identity never gets more than a note, because nobody has verified which person or company holds the key.
 
-Possible verdicts: verified, changed after sealing, sealed after the deadline, replaced by a later bid, conflicting versions, waiting for confirmations, no record on Zcash, signed by an unexpected key, files missing, receipt does not match.
+| Verdict | Meaning |
+| --- | --- |
+| Verified | All files are the sealed ones, the record is settled, on time, and the one that counts |
+| Changed after sealing | A file differs from the sealed one, or was never part of the seal |
+| Sealed after the deadline | The block of the record is later than the sealed deadline |
+| Replaced by a later bid | The same supplier sealed a newer version in time |
+| Conflicting versions | The buyer sealed more than one version of the round |
+| No record on Zcash | The round has no such record |
+| Signed by an unexpected key | The key never accepted an invitation, or belongs to the buyer |
+| Round terms not confirmed | No record shows that the buyer sealed the deadline in this receipt |
+| Waiting for confirmations | Fewer than 10 confirmations |
+| Add the files | The record was found, and files are still missing |
+| Receipt does not match | The receipt was edited or damaged |
 
 ## 12. Related work
 

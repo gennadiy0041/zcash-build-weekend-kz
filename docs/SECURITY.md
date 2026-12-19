@@ -6,6 +6,8 @@ This page says what is private, who can see what, whom you still have to trust, 
 
 No account, no email address, no cookies, no analytics. The server keeps ciphertext, public keys, hashes, signed records, deadlines, orders and times. Network addresses are used in memory for rate limits and are neither stored nor logged.
 
+There is one exception to "ciphertext only". The answer of a paid AI review can quote the text that the buyer approved for it. The server keeps this answer readable for 24 hours, so that the buyer does not lose it by closing the page, and then empties it. The text itself is not stored.
+
 Titles, names of companies, file names, prices and documents are encrypted in the browser. `tests/server/flow.test.ts` runs a complete round and then searches every request, every response, the database file and all memos for words of the deal. It must find none.
 
 ## Who can see what
@@ -20,7 +22,7 @@ Titles, names of companies, file names, prices and documents are encrypted in th
 | An invited supplier | The requirements, the buyer's name, own records. After closing all records: number, times, public keys | Names and contents of other bidders |
 | Holder of the audit key | All records of one round | Other rounds, names, documents. Cannot spend |
 | Holder of a delivery proof | One record: its address, amount and memo | Every other record |
-| Overpay and the model provider | The text that a buyer pasted and approved for a review | Anything else. Files are never sent |
+| Overpay and the model provider | The text that a buyer pasted and approved for a review | Anything else. Files are never sent. They see our server, not the buyer |
 | ZecBlock | Only when you press "Ask a second source": your network address and a block number | Which transaction you are interested in |
 
 ## Who guarantees what
@@ -33,12 +35,29 @@ Titles, names of companies, file names, prices and documents are encrypted in th
 
 **Nobody:** that a document is true, who wrote it, whether the signer had authority, or which person holds a key.
 
+## Attacks with a regression test
+
+We attacked our own first version before release, and several attempts worked. Each one is fixed, and a test repeats the attack ([`tests/protocol/attacks.test.ts`](../tests/protocol/attacks.test.ts), [`tests/server/attacks.test.ts`](../tests/server/attacks.test.ts)).
+
+| Attempt | What happens now |
+| --- | --- |
+| A supplier writes a later deadline into the own receipt, so that a late bid looks punctual | "Round terms not confirmed". A bid needs the buyer's own record of the round on Zcash |
+| A supplier sends the buyer another offer, or an older version, instead of the sealed one | The buyer's browser refuses a receipt that is not the one of the record that counts |
+| A supplier adds a file after the deadline | "Changed after sealing", and the file is named as not sealed |
+| A supplier replays an own old record to bring a replaced price back | The copy is ignored, the newer bid counts |
+| Somebody copies a record of another round of the same buyer into this one, to make the buyer look dishonest | Ignored. The buyer has a different signing key in every round |
+| An outsider seals the round first, with the buyer's commitment | Ignored. Only the key of the buyer can seal the round |
+| An outsider copies a bid | The delivery proof may open any copy, the first one decides about the time |
+| The buyer asks for the signed record of a version that a supplier has abandoned | The server does not hand it out before closing |
+| A buyer signs a bid in the name of a supplier | "Signed by an unexpected key" |
+| A malformed record is sent to the address of a round | Ignored, and it cannot break the page |
+
 ## Trust assumptions
 
 1. **Early release.** With automatic release the operator holds proposals that are encrypted to the buyer. An operator who works together with the buyer could hand one over before the deadline. A supplier who does not accept this chooses "Keep it and open it myself". Then nothing is uploaded before closing. The other side of that choice: such a supplier can refuse to open the bid later. Buyers should state in their terms that an unopened bid is void.
 2. **Reported blocks.** The website shows blocks as our server reads them. The result page compares one block with a second source on request, and `npm run verify` reads the chain from a light wallet server of your choice, without us.
 3. **Delivered code.** The website itself comes from the operator. A malicious operator could deliver code that leaks secrets. The software is open source, so you can run your own copy.
-4. **Sending records.** Sponsored records are paid by the operator, who could delay them. The record is signed, so it cannot be changed. Any party can pay for a record from an own wallet instead.
+4. **Sending records.** Sponsored records are paid by the operator, who could delay them. The record is signed, so it cannot be changed. Any party can pay for a record from an own wallet instead. If our relay cannot send a record, it keeps trying until the deadline, and the page offers the payment link at once.
 5. **Invitations.** The buyer decides who is invited. Somebody with two invitations can submit two bids. The register shows both.
 6. **Time.** Block times can differ from real time by minutes. Results within 15 minutes of the deadline carry a note. On testnet two mining pools found almost all blocks of the day before this release.
 

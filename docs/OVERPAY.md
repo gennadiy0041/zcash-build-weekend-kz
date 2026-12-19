@@ -32,32 +32,40 @@ sequenceDiagram
 
 1. **Accepting ZEC.** Every order gets its own diversified address of the billing account. The server watches it with a viewing key and cannot spend the income. Partial payments are added up, and a payment is matched by address, not by memo. Code: [`billing.ts`](../src/server/billing.ts).
 2. **Using the API.** [`assistant.ts`](../src/server/assistant.ts) calls the listing "AI Inference" with the official SDK (`placeAndPay`, then `wait`). It forces one function call, so the answer is structured data. The answer is checked with a schema before anybody sees it.
-3. **Showing the cost.** The buyer sees what the review cost us, taken from `captured_cents` of the order.
+3. **Showing the cost.** The buyer sees what the review cost us, taken from `captured_cents` of the order. Attempts that failed are added, because we pay for them too.
 
 ## Does it earn more than it costs?
 
-> Status on 19 December 2026: paying with ZEC is tested on testnet. The call to Overpay is covered by tests with a stand-in and still has to be tried with a real key.
-
-| | List price | On testnet |
-| --- | --- | --- |
-| Price of a review | $2.00 | $0.20 (a tenth, because test coins are scarce) |
-| Hard limit for the model cost | $0.25 | $0.25 |
-| Estimated model cost | $0.02 to $0.07 | the same, Overpay credits are real |
-
-`npm run earnings` compares the real income with the real charges:
+Yes, also at the testnet price of a tenth. On 19 December 2026 a customer wallet paid 0.000298 TAZ for a review ([transaction](https://testnet.zecblock.com/tx/ad7c8baff5779fad8c40420d09d6541e2fb92999145493de977ce06563f1e105)), the server noticed the payment and bought the answer at Overpay. `npm run earnings` compares the income with the real charges:
 
 ```
 Product         Paid orders    Received, TAZ  Value when paid          AI cost    Left after AI
 round                     1         0.007202            $4.90            $0.00           100.0%
+review                    1         0.000298          $0.2005          $0.0861            57.1%
 ```
 
-[BUSINESS.md](BUSINESS.md) has the complete calculation for a round and the sources.
+These $0.0861 contain a lesson. The first attempt was cut off at our limit of 4,000 output tokens, because the model had used half of them for thinking. It cost 5.6 cents and gave nothing. We raised the limit, and the second attempt on the same order worked at no extra price for the customer. All calls that we have made, on the same four pages of requirements:
+
+| Call | Output tokens, with thinking | Charged by Overpay | Result |
+| --- | --- | --- | --- |
+| 1 | 4,000, cut off | 5.55 cents | Unusable, not charged to the customer |
+| 2 | 1,915 | 3.06 cents | Delivered to the customer |
+| 3, our own test of better instructions | 5,079 | 6.86 cents | Usable |
+
+| | List price | On testnet |
+| --- | --- | --- |
+| Price of a review | $2.00 | $0.20 (a tenth, because test coins are scarce) |
+| Measured cost of a usable review | $0.03 to $0.07 | the same, Overpay credits are real |
+| Left after the AI cost | 97% to 98% | 66% to 85% |
+| Hard limit for one attempt | $0.25 | $0.25 |
+
+Three calls are a small sample. [BUSINESS.md](BUSINESS.md) has the complete calculation for a round and the sources.
 
 ## What protects the budget
 
 * No call before the payment is in a block.
 * Each call holds at most `OVERPAY_MAX_CENTS`, 25 cents by default. Overpay returns the rest.
-* At most 24,000 characters go in and 4,000 tokens come out.
+* At most 24,000 characters go in and 9,000 tokens come out. At the current rates that costs $0.13.
 * One order buys one finished review. If a call fails, the order stays valid, for at most three attempts a day.
 * The key of the server should have its own spending limit at Overpay.
 
