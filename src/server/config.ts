@@ -22,8 +22,14 @@ const schema = z.object({
   BILLING: flag('on'),
   /** Sponsored records that the relay pays for within 24 hours, for everybody together. */
   RELAY_DAILY_RECORDS: z.coerce.number().int().min(1).default(200),
-  /** Switch on behind a reverse proxy, so limits apply to its clients and not to the proxy. */
-  TRUST_PROXY: flag('off'),
+  /**
+   * Header in which a reverse proxy reports the address of the visitor, such as X-Real-IP. Limits
+   * then apply to visitors and not to the proxy. Set it only if the proxy overwrites the header.
+   */
+  CLIENT_ADDRESS_HEADER: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9-]*$/, 'This is not the name of a header')
+    .optional(),
   OVERPAY_TOKEN: z.string().trim().min(1).optional(),
   OVERPAY_URL: z.url().default('https://overpay.com'),
   OVERPAY_MODEL: z.string().min(1).default('~anthropic/claude-sonnet-latest'),
@@ -40,7 +46,7 @@ export type Config = {
   network: 'testnet';
   billing: boolean;
   relayDailyRecords: number;
-  trustProxy: boolean;
+  clientAddressHeader: string | null;
   overpay: { token: string; url: string; model: string; maxCents: number } | null;
 };
 
@@ -67,7 +73,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = environment()): Config {
     network: value.ZCASH_NETWORK,
     billing: value.BILLING,
     relayDailyRecords: value.RELAY_DAILY_RECORDS,
-    trustProxy: value.TRUST_PROXY,
+    clientAddressHeader: value.CLIENT_ADDRESS_HEADER ?? null,
     overpay: value.OVERPAY_TOKEN
       ? {
           token: value.OVERPAY_TOKEN,

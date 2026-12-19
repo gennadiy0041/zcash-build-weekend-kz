@@ -75,8 +75,8 @@ export type Services = {
   webRoot: string | null;
   /** Folder with the public sample documents and receipts. */
   samplesRoot: string | null;
-  /** Whether a reverse proxy in front of this server adds `X-Forwarded-For`. */
-  trustProxy: boolean;
+  /** Header in which the reverse proxy in front of this server reports the address of the visitor. */
+  clientAddressHeader: string | null;
 };
 
 type Env = { Variables: { workspace: string; invitation: InvitationRow; owner: string } };
@@ -127,7 +127,7 @@ export function createApp(services: Services): Hono<Env> {
     const minute = new RateLimiter(perMinute, MINUTE_MS);
     const day = new RateLimiter(perDay, DAY_MS);
     return async (c, next) => {
-      const client = clientOf(c, services.trustProxy);
+      const client = clientOf(c, services.clientAddressHeader);
       if (!minute.allow(client)) {
         throw new Problem(429, 'too-many-requests', 'Too many requests. Wait a minute and try again.');
       }
@@ -356,10 +356,10 @@ function problem(c: Context, { status, code, message }: Problem): Response {
 }
 
 /** Used for rate limits only. It stays in memory and is never stored or logged. */
-function clientOf(c: Context, trustProxy: boolean): string {
-  // The proxy appends the address it saw. Everything before it was written by the client.
-  const forwarded = trustProxy ? c.req.header('X-Forwarded-For')?.split(',').at(-1)?.trim() : undefined;
-  if (forwarded) return forwarded;
+function clientOf(c: Context, header: string | null): string {
+  // In a list the proxy appends the address it saw. Everything before it was written by the client.
+  const reported = header ? c.req.header(header)?.split(',').at(-1)?.trim() : undefined;
+  if (reported) return reported;
   const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming;
   return incoming?.socket?.remoteAddress ?? 'local';
 }

@@ -28,6 +28,7 @@ describe('configuration', () => {
     expect(() => loadConfig({ PORT: '99999' })).toThrow('PORT');
     expect(() => loadConfig({ LIGHTWALLETD_URL: 'not a url' })).toThrow('LIGHTWALLETD_URL');
     expect(() => loadConfig({ OVERPAY_MAX_CENTS: '100000' })).toThrow('OVERPAY_MAX_CENTS');
+    expect(() => loadConfig({ CLIENT_ADDRESS_HEADER: 'X-Real-IP: 1' })).toThrow('CLIENT_ADDRESS_HEADER');
   });
 
   it('enables the assistant only with a token', () => {

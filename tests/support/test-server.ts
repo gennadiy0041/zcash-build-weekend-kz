@@ -188,6 +188,7 @@ export async function startServer(options: {
   webRoot?: string;
   samplesRoot?: string;
   ledger?: AccountLedger;
+  clientAddressHeader?: string;
 }) {
   const { chain } = options;
   const store = new Store(options.database ?? ':memory:');
@@ -228,7 +229,7 @@ export async function startServer(options: {
     log,
     webRoot: options.webRoot ?? null,
     samplesRoot: options.samplesRoot ?? null,
-    trustProxy: false,
+    clientAddressHeader: options.clientAddressHeader ?? null,
   });
   const traffic: Exchange[] = [];
   const api = new Api('', async (input, init) => {

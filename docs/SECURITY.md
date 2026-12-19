@@ -95,7 +95,7 @@ A record is evidence that a fingerprint existed when a block was mined. It is no
 * Keep `QALYP_DATA_DIR` outside the repository. `.env`, databases and key files are in `.gitignore`.
 * If the database is lost, start with new keys in a new data directory. With the old keys the server would use old round addresses again, and the holder of an old audit key could watch a new round.
 * Keep only a small balance in the relay wallet. `RELAY_DAILY_RECORDS` limits what visitors can spend in a day.
-* Behind a reverse proxy set `TRUST_PROXY=on`, and serve the site over HTTPS. Browsers refuse the cryptography functions on plain HTTP, except on `localhost`.
+* Behind a reverse proxy set `CLIENT_ADDRESS_HEADER` to the header in which the proxy reports the address of the visitor, for example `X-Real-IP`. Otherwise all visitors share the limits of one. Serve the site over HTTPS. Browsers refuse the cryptography functions on plain HTTP, except on `localhost`.
 
 ## Reporting a problem
 

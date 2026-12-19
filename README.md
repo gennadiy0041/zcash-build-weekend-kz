@@ -157,7 +157,7 @@ Every setting is optional. Copy [`.env.example`](.env.example) to `.env` to chan
 | `LIGHTWALLETD_URL` | Light wallet server for testnet | `https://testnet.zec.rocks:443` |
 | `BILLING` | `off` removes all charges, for example on your own server | `on` |
 | `RELAY_DAILY_RECORDS` | Records that the relay pays for within 24 hours | `200` |
-| `TRUST_PROXY` | `on` behind a reverse proxy | `off` |
+| `CLIENT_ADDRESS_HEADER` | Behind a reverse proxy: its header with the address of the visitor, for example `X-Real-IP` | empty |
 | `OVERPAY_TOKEN` | Enables the AI review. Create a key with a small limit at [overpay.com](https://overpay.com/account/api_keys) | empty |
 | `OVERPAY_MODEL`, `OVERPAY_MAX_CENTS` | Model, and the hard limit for one review | Claude Sonnet, `25` |
 
@@ -168,7 +168,7 @@ Every setting is optional. Copy [`.env.example`](.env.example) to `.env` to chan
 | `npm start` | Builds the interface and starts the server |
 | `npm run dev` | Development mode with reload, on port 5173 |
 | `npm run setup` | Creates keys. Existing ones stay as they are |
-| `npm run verify -- <receipt> <files>` | Checks files against Zcash without our server. `--records`, `--pdf`, `--json` |
+| `npm run verify -- <receipt> <files>` | Checks files against Zcash without our server. `--records`, `--all`, `--pdf`, `--json` |
 | `npm run wallet -- <name> <command>` | A small testnet wallet: `create`, `status`, `pay "<link>"` |
 | `npm test`, `npm run test:live`, `npm run typecheck` | See below |
 | `npm run format` | Formats the code with Prettier |

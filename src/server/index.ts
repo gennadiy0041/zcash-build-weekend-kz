@@ -80,7 +80,7 @@ const app = createApp({
   log,
   webRoot,
   samplesRoot,
-  trustProxy: config.trustProxy,
+  clientAddressHeader: config.clientAddressHeader,
 });
 
 const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, () => {
