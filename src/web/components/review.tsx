@@ -1,14 +1,14 @@
-import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 import type { LocalFile } from '../../client/files.ts';
 import { fromUtf8 } from '../../protocol/bytes.ts';
 import type { Review, ReviewFinding, ReviewResponse } from '../../shared/api.ts';
 import { coins, dollars, plural } from '../lib/format.ts';
-import { messageOf, useTask } from '../lib/hooks.ts';
+import { useTask } from '../lib/hooks.ts';
 import { usePrices, useSession, useStatus } from '../session.tsx';
 import { CopyButton, Notice, Source, Spinner } from './basics.tsx';
 import { Field } from './forms.tsx';
-import { PayOrder, useOrder } from './round-parts.tsx';
+import { PayOrder, useOrder, useOrders } from './round-parts.tsx';
 
 const MIN = 200;
 const MAX = 24_000;
@@ -19,7 +19,10 @@ const MAX = 24_000;
  */
 export function RequirementsReview({ files }: { files: readonly LocalFile[] }) {
   const status = useStatus();
-  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState(false);
+  // A paid review is never hidden behind a button, also not after a reload.
+  const paid = useOrders('review').some((order) => order.status !== 'waiting');
+  const open = opened || paid;
   const assistant = status.data?.assistant;
   return (
     <section className="form__section review">
@@ -32,7 +35,7 @@ export function RequirementsReview({ files }: { files: readonly LocalFile[] }) {
           </p>
         </div>
         {!open && assistant?.available && (
-          <button type="button" className="button button--quiet" onClick={() => setOpen(true)}>
+          <button type="button" className="button button--quiet" onClick={() => setOpened(true)}>
             Review the requirements
           </button>
         )}
@@ -47,19 +50,40 @@ export function RequirementsReview({ files }: { files: readonly LocalFile[] }) {
 
 function Workspace({ files, model }: { files: readonly LocalFile[]; model: string }) {
   const { api, ensureBuyer } = useSession();
+  const queries = useQueryClient();
   const { data: prices } = usePrices();
   const [text, setText] = useState('');
   const [approved, setApproved] = useState(false);
-  const [orderId, setOrderId] = useState<string | null>(null);
-  const [started, setStarted] = useState(false);
+  const [createdOrder, setCreatedOrder] = useState<string | null>(null);
+  /** Results that the person has put aside to review another text. */
+  const [aside, setAside] = useState<string[]>([]);
+  const known = useOrders('review').find((candidate) => !aside.includes(candidate.id));
+  const orderId = createdOrder ?? known?.id ?? null;
   const order = useOrder(orderId);
   const ordering = useTask();
   const starting = useTask();
   const review = useQuery({
     queryKey: ['review', orderId],
     queryFn: () => api.review(ensureBuyer().token, orderId!),
-    enabled: started && orderId !== null,
+    enabled: order.data?.status === 'used',
+    retry: false,
     refetchInterval: (query) => (query.state.data?.status === 'running' ? 2_500 : false),
+  });
+
+  const putAside = () => {
+    setAside((all) => [...all, orderId!]);
+    setCreatedOrder(null);
+  };
+  const state = review.data?.status;
+  const forgotten = order.data?.status === 'used' && review.isError;
+  const { refetch } = order;
+  useEffect(() => {
+    // A failed review gives its payment back, so the order can be used again.
+    if (state === 'failed') void refetch();
+  }, [state, refetch]);
+  useEffect(() => {
+    // The server deletes results after a day.
+    if (forgotten) putAside();
   });
 
   const price = prices?.prices.find((entry) => entry.product === 'review');
@@ -70,14 +94,24 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
 
   const start = () =>
     void starting.run(async () => {
-      await api.startReview(ensureBuyer().token, orderId!, text.trim());
-      setStarted(true);
-      await review.refetch();
+      queries.setQueryData(['review', orderId], await api.startReview(ensureBuyer().token, orderId!, text.trim()));
+      await refetch();
     });
 
-  if (review.data?.status === 'done' && review.data.review) return <Result response={review.data} review={review.data.review} />;
+  if (state === 'done' && review.data?.review) {
+    return (
+      <>
+        <Result response={review.data} review={review.data.review} />
+        <div className="actions">
+          <button type="button" className="button button--quiet" onClick={putAside}>
+            Review another text
+          </button>
+        </div>
+      </>
+    );
+  }
 
-  const running = review.data?.status === 'running';
+  const running = state === 'running';
   return (
     <div className="review__body">
       <Field
@@ -85,7 +119,7 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
         hint={
           <>
             Paste only text that you would publish. It goes to Overpay and the model provider ({model}). Leave out names of
-            people and anything confidential.
+            people and anything confidential. The answer can quote your text, and our server keeps it for one day.
           </>
         }
         problem={problem}
@@ -128,7 +162,7 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
             className="button button--quiet"
             disabled={!ready || ordering.running}
             onClick={() =>
-              void ordering.run(async () => setOrderId((await api.createOrder(ensureBuyer().token, 'review')).id))
+              void ordering.run(async () => setCreatedOrder((await api.createOrder(ensureBuyer().token, 'review')).id))
             }
           >
             {ordering.running && <Spinner label="Creating the payment request" />}
@@ -137,13 +171,14 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
           </button>
         </div>
       )}
-      {order.data && !started && <PayOrder order={order.data} />}
+      {order.data && order.data.status !== 'used' && <PayOrder order={order.data} />}
       {order.data?.status === 'paid' && !running && (
         <div className="actions">
           <button type="button" className="button" disabled={!ready || starting.running} onClick={start}>
             {starting.running && <Spinner label="Starting the review" />}
-            {review.data?.status === 'failed' ? 'Try again at no cost' : 'Start the review'}
+            {state === 'failed' ? 'Try again at no cost' : 'Start the review'}
           </button>
+          {!ready && <p className="fine">Add the text and tick the box above to start.</p>}
         </div>
       )}
       {running && (
@@ -151,9 +186,9 @@ function Workspace({ files, model }: { files: readonly LocalFile[]; model: strin
           <Spinner label="" /> Reading your requirements. This takes up to a minute.
         </p>
       )}
-      {review.data?.status === 'failed' && <Notice tone="fail" title={review.data.problem ?? 'The review failed.'} />}
-      {[ordering.problem, starting.problem, review.error && messageOf(review.error)].filter(Boolean).map((message) => (
-        <Notice key={message as string} tone="fail" title={message as string} />
+      {state === 'failed' && <Notice tone="fail" title={review.data?.problem ?? 'The review failed.'} />}
+      {[ordering.problem, starting.problem].filter((message) => message !== null).map((message) => (
+        <Notice key={message} tone="fail" title={message} />
       ))}
     </div>
   );
@@ -222,8 +257,8 @@ function Result({ response, review }: { response: ReviewResponse; review: Review
       )}
       <p className="review__cost">
         <Source from="server">
-          {response.model ?? 'AI model'} through Overpay. You paid {dollars(response.listCents)} at list price.
-          {response.costCents !== null && ` The model cost ${dollars(response.costCents)}.`}
+          {response.model ?? 'AI model'} through Overpay. The list price of this review is {dollars(response.listCents)}.
+          {response.costCents > 0 && ` The AI cost us ${dollars(response.costCents)}.`}
         </Source>
       </p>
       <p className="fine">

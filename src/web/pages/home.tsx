@@ -199,7 +199,10 @@ function Hero() {
   );
 }
 
-/** One box per character, like an official form, on top of a real text input. */
+/**
+ * One box per character, like an official form, on top of a real text input. What is typed or
+ * pasted replaces the characters at the cursor, so the length never changes.
+ */
 function CharacterBoxes({
   value,
   original,
@@ -212,8 +215,25 @@ function CharacterBoxes({
   onChange: (value: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const selection = useRef({ from: 0, to: 0 });
   const [cursor, setCursor] = useState<number | null>(null);
-  const follow = () => setCursor(Math.min(input.current?.selectionStart ?? 0, original.length - 1));
+  const follow = () => {
+    const { selectionStart, selectionEnd } = input.current!;
+    selection.current = { from: selectionStart ?? 0, to: selectionEnd ?? 0 };
+    setCursor(Math.min(selection.current.from, value.length - 1));
+  };
+  const replace = (typed: string) => {
+    const { from, to } = selection.current;
+    const inserted = typed.slice(from, typed.length - (value.length - to));
+    // Behind the last box the last character is meant. Deleting leaves the text as it is.
+    const start = Math.min(from, value.length - 1);
+    const end = inserted ? start + inserted.length : from;
+    if (inserted) onChange((value.slice(0, start) + inserted + value.slice(end)).slice(0, value.length));
+    requestAnimationFrame(() => {
+      input.current?.setSelectionRange(end, end);
+      follow();
+    });
+  };
   return (
     <div className="boxes">
       {[...value].map((character, index) => (
@@ -229,21 +249,14 @@ function CharacterBoxes({
         ref={input}
         aria-label={label}
         value={value}
-        maxLength={original.length + 1}
         spellCheck={false}
         autoComplete="off"
         onFocus={follow}
         onBlur={() => setCursor(null)}
         onSelect={follow}
-        onChange={(event) => {
-          // Typing replaces the character at the cursor, so the length never changes.
-          const position = Math.max(0, (event.target.selectionStart ?? 1) - 1);
-          const typed = event.target.value;
-          if (typed.length > value.length && position < value.length) {
-            onChange(value.slice(0, position) + typed[position] + value.slice(position + 1));
-            requestAnimationFrame(() => input.current?.setSelectionRange(position + 1, position + 1));
-          }
-        }}
+        onKeyDown={follow}
+        onPaste={follow}
+        onChange={(event) => replace(event.target.value)}
       />
     </div>
   );

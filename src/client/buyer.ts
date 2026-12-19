@@ -11,15 +11,16 @@ import {
   sealingPublicKey,
   unpack,
 } from '../protocol/envelope.ts';
+import type { Package } from '../protocol/envelope.ts';
 import { invitationKeys, newSecret, tokenHash, workspaceKeys } from '../protocol/keys.ts';
 import { key32, PROTOCOL, roundManifestSchema, roundOpeningSchema } from '../protocol/manifest.ts';
 import type { Opening, RoundManifest } from '../protocol/manifest.ts';
 import { signRecord } from '../protocol/memo.ts';
-import { makeRoundReceipt, receiptSchema } from '../protocol/receipt.ts';
-import type { BidReceipt, RoundReceipt } from '../protocol/receipt.ts';
+import { checkReceipt, makeRoundReceipt, receiptSchema } from '../protocol/receipt.ts';
+import type { BidReceipt, Receipt, RoundReceipt } from '../protocol/receipt.ts';
 import type { InvitationView, RoundDetail, RoundSummary } from '../shared/api.ts';
 import type { Api } from './api.ts';
-import { checkFiles } from './files.ts';
+import { checkFiles, FileProblem } from './files.ts';
 import type { LocalFile } from './files.ts';
 
 /** What the buyer's browser keeps about a round, encrypted before it leaves the browser. */
@@ -55,10 +56,6 @@ export class Buyer {
     return this.#keys.accessToken;
   }
 
-  get signingKey(): string {
-    return this.#keys.signing.publicKey;
-  }
-
   /**
    * Seals a round. The manifest with the salt, and the files, leave this device encrypted. The
    * record that goes to Zcash contains the commitment, the deadline, the public key and the
@@ -74,6 +71,7 @@ export class Buyer {
   }): Promise<string> {
     checkFiles(input.files);
     const { id, recordAddress } = await this.#api.draftRound(this.token);
+    const signing = this.#keys.signingFor(recordAddress);
     const manifest = roundManifestSchema.parse({
       protocol: PROTOCOL,
       kind: 'round',
@@ -81,7 +79,7 @@ export class Buyer {
       title: input.title,
       buyer: {
         name: input.buyerName,
-        signingKey: this.signingKey,
+        signingKey: signing.publicKey,
         sealingKey: await sealingPublicKey(this.#keys.sealingSeed),
       },
       deadline: input.deadline,
@@ -90,8 +88,8 @@ export class Buyer {
     });
     const opening: Opening<RoundManifest> = { manifest, salt: newSalt() };
     const memo = signRecord(
-      { kind: 'round', deadline: manifest.deadline, commitment: commit(opening), key: this.signingKey },
-      this.#keys.signing.secretKey,
+      { kind: 'round', deadline: manifest.deadline, commitment: commit(opening), key: signing.publicKey },
+      signing.secretKey,
     );
     const packageKey = randomBytes(32);
     const content = pack({
@@ -162,13 +160,30 @@ export class Buyer {
     return this.#api.revoke(this.token, roundId, invitationId);
   }
 
-  /** Downloads and decrypts the proposal that counts. Works after the round has closed. */
+  /**
+   * Downloads and decrypts the proposal that counts. Works after the round has closed. The
+   * supplier wrote the package, so it is accepted only with the receipt of exactly this bid.
+   * Otherwise a supplier could deliver another offer that was sealed elsewhere or later.
+   */
   async openProposal(roundId: string, commitment: string): Promise<{ receipt: BidReceipt; files: LocalFile[] }> {
+    const round = await this.#api.round(this.token, roundId);
     const sealed = await this.#api.proposal(this.token, roundId, commitment);
-    const bytes = await openAsBuyer(this.#keys.sealingSeed, sealed, PROPOSAL_CONTEXT);
-    const { header, files } = unpack(bytes, receiptSchema);
-    if (header.kind !== 'bid') throw new Error('The proposal contains no bid receipt');
+    const { header, files } = await this.#unseal(sealed);
+    const belongs =
+      header.kind === 'bid' &&
+      checkReceipt(header).ok &&
+      commit(header.opening) === commitment &&
+      commit(header.round) === round.commitment;
+    if (!belongs) throw new FileProblem('The delivered proposal does not belong to the sealed bid. Ask the supplier for the sealed files.');
     return { receipt: header, files: await Promise.all(files.map(toLocalFile)) };
+  }
+
+  async #unseal(sealed: Uint8Array): Promise<Package<Receipt>> {
+    try {
+      return unpack(await openAsBuyer(this.#keys.sealingSeed, sealed, PROPOSAL_CONTEXT), receiptSchema);
+    } catch {
+      throw new FileProblem('The delivered proposal is damaged and cannot be opened. Ask the supplier for the sealed files.');
+    }
   }
 
   #vault(round: { vault: string }): Promise<RoundVault> {

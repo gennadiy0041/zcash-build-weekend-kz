@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fromBase64url } from '../../src/protocol/bytes.ts';
+import { fromBase64url, toBase64url } from '../../src/protocol/bytes.ts';
 import { commit, newSalt } from '../../src/protocol/commitment.ts';
 import type { RoundManifest } from '../../src/protocol/manifest.ts';
 import { makeRound, REQUIREMENTS_CHANGED, testSecret } from '../support/fixtures.ts';
@@ -18,9 +18,25 @@ const bitsThatDiffer = (a: string, b: string): number => {
 };
 
 describe('commitment', () => {
-  it('matches a fixed value, so old receipts stay verifiable', async () => {
-    const { commitment } = await makeRound();
-    expect(commitment).toMatchInlineSnapshot(`"ioRLbOSe_ZQTqMZft3kIeDoI6vFAuOD-GGWpN0ERF2k"`);
+  it('equals a value that was computed with the Python standard library', () => {
+    const key = (first: number) => toBase64url(Uint8Array.from({ length: 32 }, (_, index) => first + index));
+    const manifest: RoundManifest = {
+      protocol: 'qalyp-proof/1',
+      kind: 'round',
+      network: 'testnet',
+      title: 'Қауіпсіздік тексеруі – libfarthing',
+      buyer: { name: 'Openwissel Foundation', signingKey: key(0), sealingKey: key(32) },
+      deadline: 1_797_700_000,
+      recordAddress: 'utest1exampleaddress',
+      documents: [
+        {
+          name: 'requirements.pdf',
+          size: 78_234,
+          sha256: 'd463adaccd074068ab12f7af0b8923e6d584ae19b3480bfd1c6dc0b2fdbb7258',
+        },
+      ],
+    };
+    expect(commit({ manifest, salt: testSecret(7) })).toBe('mfMaM2zV4iYF5P4RWVKGWjWYDqLeR4t61MF2NX7OOUM');
   });
 
   it('does not depend on the order of the fields', async () => {

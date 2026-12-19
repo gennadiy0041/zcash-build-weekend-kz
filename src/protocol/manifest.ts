@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isBase64url } from './bytes.ts';
 
 /**
  * A manifest is the exact statement a party seals: which documents, in which round, under
@@ -16,8 +17,15 @@ export const LIMITS = {
 } as const;
 
 /** 32 bytes in unpadded base64url. */
-export const key32 = z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'Expected 32 bytes in base64url');
-const label = (max: number) => z.string().trim().min(1).max(max);
+export const key32 = z.string().refine((text) => isBase64url(text, 32), 'Expected 32 bytes in base64url');
+/** Canonical JSON cannot represent half of a surrogate pair. */
+const label = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((text) => text.isWellFormed(), 'Expected valid Unicode text');
 
 export const documentSchema = z.strictObject({
   name: label(LIMITS.fileName),

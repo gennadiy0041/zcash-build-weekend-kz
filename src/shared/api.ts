@@ -17,8 +17,9 @@ export type SealView = {
   memo: string;
   commitment: string;
   progress: SealProgress;
+  /** Why the record is not on its way, for example after the network refused it. */
   problem: string | null;
-  /** For records that the party pays from its own wallet. */
+  /** Lets the party pay from its own wallet, by choice or because the relay has trouble. */
   payment: { uri: string; address: string; zatoshis: number } | null;
   txid: string | null;
   height: number | null;
@@ -47,7 +48,11 @@ export type InvitationView = {
   supplierKey: string | null;
   acceptedAt: number | null;
   revokedAt: number | null;
-  seals: SealView[];
+  /**
+   * How far each version of the bid is. The record itself is not shown before it is on the chain:
+   * a buyer who had it could send a version that the supplier gave up.
+   */
+  seals: Pick<SealView, 'progress'>[];
   proposals: { commitment: string; size: number; receivedAt: number; released: boolean }[];
 };
 
@@ -164,8 +169,8 @@ export type ReviewResponse = {
   review: Review | null;
   problem: string | null;
   model: string | null;
-  /** What Overpay charged for this answer, in US cents. */
-  costCents: number | null;
+  /** What Overpay charged for this order in US cents, failed attempts included. */
+  costCents: number;
   listCents: number;
 };
 

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { mergeFiles } from '../../client/files.ts';
 import type { LocalFile } from '../../client/files.ts';
 import { verifyOnline } from '../../client/verifier.ts';
 import { fromUtf8 } from '../../protocol/bytes.ts';
@@ -30,10 +31,7 @@ export function VerifyPage() {
       else if ('problem' in found) setProblem(`${file.entry.name}: ${RECEIPT_PROBLEMS[found.problem]}`);
       else setReceipt(found);
     }
-    setFiles((current) => {
-      const names = new Set(rest.map((file) => file.entry.name));
-      return [...current.filter((file) => !names.has(file.entry.name)), ...rest];
-    });
+    setFiles((current) => mergeFiles(current, rest));
   };
 
   const takeReceipt = ([file]: LocalFile[]) => {
@@ -150,8 +148,6 @@ function Result({ receipt, files }: { receipt: Receipt; files: LocalFile[] }) {
   const { data, error, isPending } = useQuery({
     queryKey: ['verify', receipt.memo, files.map((file) => `${file.entry.name}/${file.entry.sha256}`)],
     queryFn: () => verifyOnline(api, receipt, files.map((file) => file.entry)),
-    // Keep the last result on screen while files change or confirmations arrive.
-    placeholderData: (previous) => previous,
     refetchInterval: (query) => (query.state.data?.verdict.code === 'confirming' ? 10_000 : false),
   });
   if (data) return <ReportView report={data} />;

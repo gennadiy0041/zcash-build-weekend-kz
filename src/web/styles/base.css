@@ -121,6 +121,11 @@ svg {
   outline-offset: 2px;
 }
 
+/* Headings get the focus after a change of the page. They are not controls, so no ring. */
+[tabindex='-1']:focus-visible {
+  outline: none;
+}
+
 [hidden] {
   display: none !important;
 }

@@ -35,6 +35,16 @@ export const deliveryProofSchema = z.strictObject({
 });
 export type DeliveryProof = z.infer<typeof deliveryProofSchema>;
 
+/**
+ * The buyer's record of the round, with its own delivery proof. Without it a bid receipt could
+ * claim any deadline: this shows that the buyer sealed the terms which the bid answers.
+ */
+export const roundSealSchema = z.strictObject({
+  memo: z.string().max(MEMO_CAPACITY),
+  delivery: deliveryProofSchema.nullable(),
+});
+export type RoundSeal = z.infer<typeof roundSealSchema>;
+
 const common = {
   format: z.literal(RECEIPT_FORMAT),
   network: z.literal('testnet'),
@@ -57,6 +67,7 @@ const bidReceiptSchema = z.strictObject({
   opening: bidOpeningSchema,
   /** The round as the supplier saw it when sealing. */
   round: roundOpeningSchema,
+  roundSeal: roundSealSchema.nullable().default(null),
 });
 
 export const receiptSchema = z.discriminatedUnion('kind', [roundReceiptSchema, bidReceiptSchema]);
@@ -114,7 +125,21 @@ export function checkReceipt(receipt: Receipt): ReceiptCheck {
   if (record.round !== roundCommitment || manifest.round !== roundCommitment) {
     return { ok: false, problem: 'round-does-not-match' };
   }
+  if (receipt.roundSeal && !sealsRound(receipt.roundSeal.memo, receipt.round, roundCommitment)) {
+    return { ok: false, problem: 'round-does-not-match' };
+  }
   return { ok: true, receipt, record, round: receipt.round };
+}
+
+function sealsRound(memo: string, { manifest }: Opening<RoundManifest>, commitment: string): boolean {
+  const parsed = parseMemo(memo);
+  return (
+    parsed.ok &&
+    parsed.record.kind === 'round' &&
+    parsed.record.commitment === commitment &&
+    parsed.record.deadline === manifest.deadline &&
+    parsed.record.key === manifest.buyer.signingKey
+  );
 }
 
 export function makeRoundReceipt(opening: Opening<RoundManifest>, memo: string): RoundReceipt {
@@ -126,5 +151,6 @@ export function makeBidReceipt(
   round: Opening<RoundManifest>,
   memo: string,
 ): BidReceipt {
-  return { format: RECEIPT_FORMAT, kind: 'bid', network: 'testnet', opening, round, memo, delivery: null, auditKey: null };
+  const common = { format: RECEIPT_FORMAT, network: 'testnet', memo, delivery: null, auditKey: null } as const;
+  return { ...common, kind: 'bid', opening, round, roundSeal: null };
 }

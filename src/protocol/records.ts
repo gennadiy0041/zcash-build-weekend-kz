@@ -1,3 +1,5 @@
+import { commit } from './commitment.ts';
+import type { Opening, RoundManifest } from './manifest.ts';
 import { parseMemo } from './memo.ts';
 import type { BidRecord, RoundRecord } from './memo.ts';
 
@@ -34,16 +36,25 @@ export type Evidence = {
  */
 export const SETTLED_CONFIRMATIONS = 10;
 
+/** What identifies a round on the chain. Only the buyer's key can seal it. */
+export type RoundTerms = { commitment: string; deadline: number; buyerKey: string };
+
+export const termsOf = (opening: Opening<RoundManifest>): RoundTerms => ({
+  commitment: commit(opening),
+  deadline: opening.manifest.deadline,
+  buyerKey: opening.manifest.buyer.signingKey,
+});
+
 export type Located<R> = ChainMemo & { record: R };
 export type BidStanding = 'effective' | 'superseded' | 'late' | 'unconfirmed';
 export type RankedBid = Located<BidRecord> & { standing: BidStanding };
 
 export type Inbox = {
-  /** The record that seals this round, or `null` if the chain has none. */
+  /** The buyer's record that seals this round, or `null` if the chain has none. */
   roundRecord: Located<RoundRecord> | null;
   /**
-   * Signed records of other round versions at the same address. An address belongs to one
-   * round, so these show that the buyer sealed more than one version of the requirements.
+   * Other versions that the buyer sealed with the key of this round. Round records with any other
+   * key are ignored: everybody who knows the address can send one.
    */
   conflictingRounds: Located<RoundRecord>[];
   /** Bid records of this round, per supplier key, in chain order. */
@@ -57,7 +68,7 @@ export function confirmations(height: number | null, tipHeight: number): number 
 }
 
 /** Chain order: block, position in the block, position in the transaction. Unmined last. */
-function byChainOrder(a: ChainMemo, b: ChainMemo): number {
+export function byChainOrder(a: ChainMemo, b: ChainMemo): number {
   if (a.height === null || b.height === null) {
     return a.height === b.height ? 0 : a.height === null ? 1 : -1;
   }
@@ -71,16 +82,13 @@ function byChainOrder(a: ChainMemo, b: ChainMemo): number {
 /**
  * Reads every memo in a round's inbox and applies the rules of the round:
  *
- * - only signed records that name this round count;
+ * - only the key of the buyer can seal the round, and only bids that name this round count;
  * - a memo that appears twice counts once, at its first position, so replaying an old record
  *   cannot bring a replaced bid back;
  * - a bid is on time when its block time is not later than the deadline;
  * - the latest on-time bid of a supplier is effective, earlier ones are superseded.
  */
-export function readInbox(
-  evidence: Pick<Evidence, 'memos'>,
-  round: { commitment: string; deadline: number },
-): Inbox {
+export function readInbox(evidence: Pick<Evidence, 'memos'>, round: RoundTerms): Inbox {
   let roundRecord: Located<RoundRecord> | null = null;
   const conflictingRounds: Located<RoundRecord>[] = [];
   const bids = new Map<string, RankedBid[]>();
@@ -97,8 +105,10 @@ export function readInbox(
     seen.add(memo.memo);
     const { record } = parsed;
     if (record.kind === 'round') {
-      if (record.commitment === round.commitment) roundRecord ??= { ...memo, record };
-      else conflictingRounds.push({ ...memo, record });
+      if (record.key !== round.buyerKey) ignored += 1;
+      else if (record.commitment !== round.commitment || record.deadline !== round.deadline) {
+        conflictingRounds.push({ ...memo, record });
+      } else roundRecord ??= { ...memo, record };
     } else if (record.round === round.commitment) {
       const list = bids.get(record.key) ?? [];
       list.push({ ...memo, record, standing: standingOf(memo, round.deadline) });

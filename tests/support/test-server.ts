@@ -177,6 +177,8 @@ export async function startServer(options: {
   billing?: boolean;
   assistant?: Assistant;
   dailyRecords?: number;
+  webRoot?: string;
+  samplesRoot?: string;
 }) {
   const { chain } = options;
   const store = new Store(options.database ?? ':memory:');
@@ -186,8 +188,9 @@ export async function startServer(options: {
   const rates = { current: async () => ({ usdPerZec: 680, source: 'test' }) };
   const billing = new Billing({ enabled: options.billing ?? true, store, monitor, rates, log });
   const payer = options.payer === undefined ? new FakePayer(chain) : options.payer;
-  const relay = new Relay({ payer, dailyRecords: options.dailyRecords ?? 1_000, store, monitor, log });
-  const rounds = new Rounds({ store, monitor, relay, reader, registry, billing, now: () => chain.time });
+  const now = () => chain.time;
+  const relay = new Relay({ payer, dailyRecords: options.dailyRecords ?? 1_000, store, monitor, log, now });
+  const rounds = new Rounds({ store, monitor, relay, reader, registry, billing, log, now });
   const assistant = options.assistant ?? assistantOff;
   const reviews = new Reviews({ store, assistant, log });
   await monitor.watch({ key: BILLING_ACCOUNT, viewingKey: registry.billing, fromHeight: 1 });
@@ -197,7 +200,7 @@ export async function startServer(options: {
   const tick = async (): Promise<void> => {
     await monitor.refresh();
     billing.onRead();
-    rounds.onRead();
+    await rounds.onRead();
     await relay.work();
   };
   await tick();
@@ -213,8 +216,8 @@ export async function startServer(options: {
     reader,
     demo: null,
     log,
-    webRoot: null,
-    samplesRoot: null,
+    webRoot: options.webRoot ?? null,
+    samplesRoot: options.samplesRoot ?? null,
     trustProxy: false,
   });
   const traffic: Exchange[] = [];

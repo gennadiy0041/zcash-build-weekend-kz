@@ -19,10 +19,8 @@ import {
 
 const round = await makeRound();
 const bid = await makeBid(round);
-const chain = evidence([
-  onChain(round.memo, { height: 4_761_900, blockTime: DEADLINE - 86_400 }),
-  onChain(bid.memo, { height: 4_762_000, blockTime: DEADLINE - 3_600 }),
-]);
+const sealed = onChain(round.memo, { height: 4_761_900, blockTime: DEADLINE - 86_400 });
+const chain = evidence([sealed, onChain(bid.memo, { height: 4_762_000, blockTime: DEADLINE - 3_600 })]);
 
 const check = (report: Report, id: CheckId) => report.checks.find((candidate) => candidate.id === id)!;
 const statuses = (report: Report) => Object.fromEntries(report.checks.map(({ id, status }) => [id, status]));
@@ -70,24 +68,28 @@ describe('records on the chain', () => {
     const report = run({ receipt: bid.receipt, files: await files(), evidence: evidence([onChain(round.memo)]) });
     expect(report.verdict.code).toBe('missing');
     expect(statuses(report)).toMatchObject({ integrity: 'pass', inclusion: 'fail', deadline: 'unknown' });
+    // Nothing on the chain backs the receipt, so no sentence may say that anything was sealed.
+    expect(check(report, 'integrity').summary).toBe('The file is byte for byte the one named in the receipt.');
+    expect(check(report, 'deadline').summary).toContain('There is no record');
+    expect(check(report, 'identity').facts[0]).toMatchObject({ label: 'Signing key', from: 'receipt' });
   });
 
   it('waits for confirmations', async () => {
-    const recent = evidence([onChain(bid.memo, { height: 4_762_000 })], 4_762_003);
+    const recent = evidence([sealed, onChain(bid.memo, { height: 4_762_000 })], 4_762_003);
     const report = run({ receipt: bid.receipt, files: await files(), evidence: recent });
     expect(report.verdict.code).toBe('confirming');
     expect(check(report, 'inclusion').summary).toContain('4 of 10 confirmations');
   });
 
   it('waits for an unmined transaction', async () => {
-    const unmined = evidence([onChain(bid.memo, { height: null, blockTime: null, transactionIndex: null })]);
+    const unmined = evidence([sealed, onChain(bid.memo, { height: null, blockTime: null, transactionIndex: null })]);
     const report = run({ receipt: bid.receipt, files: await files(), evidence: unmined });
     expect(report.verdict.code).toBe('confirming');
     expect(check(report, 'deadline').status).toBe('pending');
   });
 
   it('rejects a bid that was mined after the deadline', async () => {
-    const late = evidence([onChain(bid.memo, { blockTime: DEADLINE + 61 })]);
+    const late = evidence([sealed, onChain(bid.memo, { blockTime: DEADLINE + 61 })]);
     const report = run({ receipt: bid.receipt, files: await files(), evidence: late });
     expect(report.verdict.code).toBe('late');
     expect(check(report, 'deadline').summary).toContain('1 min 1 s after the deadline');
@@ -98,6 +100,7 @@ describe('records on the chain', () => {
   it('explains that a newer bid replaced this one', async () => {
     const newer = await makeBid(round, { salt: 12 });
     const both = evidence([
+      onChain(round.memo, { height: 5, blockTime: DEADLINE - 1_200 }),
       onChain(bid.memo, { height: 10, blockTime: DEADLINE - 900 }),
       onChain(newer.memo, { height: 20, blockTime: DEADLINE - 600 }),
     ]);
@@ -132,6 +135,16 @@ describe('identity', () => {
     const files = [await entry('proposal.pdf', PROPOSAL)];
     expect(run({ receipt: bid.receipt, files, signer: 'not-invited' }).verdict.code).toBe('wrong-key');
     expect(run({ receipt: bid.receipt, files, signer: 'invited' }).verdict.code).toBe('verified');
+  });
+
+  it('says where the answer comes from', () => {
+    const identityOf = (receipt: Receipt, signer?: 'invited' | 'not-invited') =>
+      check(run({ receipt, ...(signer ? { signer } : {}) }), 'identity');
+    expect(identityOf(bid.receipt, 'invited')).toMatchObject({ from: 'server', summary: expect.stringContaining('accepted the invitation') });
+    expect(identityOf(bid.receipt)).toMatchObject({ from: 'device', summary: expect.stringContaining('supplier key in the receipt') });
+    // A buyer never accepts an invitation.
+    expect(identityOf(round.receipt, 'invited')).toMatchObject({ from: 'device', summary: expect.stringContaining('buyer key in the receipt') });
+    expect(identityOf(round.receipt, 'not-invited')).toMatchObject({ from: 'server', status: 'fail', summary: 'This round was opened with another key.' });
   });
 
   it('never claims that a legal identity was verified', () => {

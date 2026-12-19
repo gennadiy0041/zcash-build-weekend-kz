@@ -14,7 +14,7 @@ describe('record memo', () => {
         kind: 'round',
         deadline: round.opening.manifest.deadline,
         commitment: round.commitment,
-        key: round.keys.signing.publicKey,
+        key: round.signing.publicKey,
       },
     });
     expect(parseMemo(bid.memo)).toEqual({
@@ -65,7 +65,7 @@ describe('record memo', () => {
     const stranger = supplierKeys(testSecret(99)).signing;
     expect(() =>
       signRecord(
-        { kind: 'bid', round: round.commitment, commitment: round.commitment, key: round.keys.signing.publicKey },
+        { kind: 'bid', round: round.commitment, commitment: round.commitment, key: round.signing.publicKey },
         stranger.secretKey,
       ),
     ).toThrow('does not belong');

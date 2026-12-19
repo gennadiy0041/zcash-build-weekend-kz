@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { duration } from '../../protocol/verify.ts';
 import { SETTLED_CONFIRMATIONS } from '../../protocol/records.ts';
-import type { OrderView, Phase, SealView } from '../../shared/api.ts';
+import type { OrderView, Phase, Product, SealView } from '../../shared/api.ts';
 import { coins, dollars, explorerLink, integer, shorten } from '../lib/format.ts';
 import { useNow } from '../lib/hooks.ts';
 import { useSession } from '../session.tsx';
@@ -31,15 +31,15 @@ const STEPS: { [P in SealView['progress']]: { text: string; done: boolean } } = 
 };
 
 /** Where a record is on its way to Zcash. */
-export function SealProgress({ seal }: { seal: SealView }) {
-  if (seal.progress === 'failed') {
+export function SealProgress({ seal, phase }: { seal: SealView; phase: Phase }) {
+  if (seal.progress === 'failed' || (seal.payment && phase !== 'open')) {
     return (
-      <Notice tone="fail" title="The record was not sent">
-        {seal.problem}
+      <Notice tone="fail" title="This record is not on Zcash">
+        {seal.problem ?? 'It was not paid before the deadline. If you pay now, the record will be late.'}
       </Notice>
     );
   }
-  if (seal.payment) return <PayRecord payment={seal.payment} />;
+  if (seal.payment) return <PayRecord payment={seal.payment} problem={seal.problem} />;
   const step = STEPS[seal.progress];
   const settled = seal.confirmations >= SETTLED_CONFIRMATIONS;
   return (
@@ -66,11 +66,16 @@ export function SealProgress({ seal }: { seal: SealView }) {
 }
 
 /** Lets a party pay for a record from any shielded Zcash wallet, without trusting the relay. */
-export function PayRecord({ payment }: { payment: NonNullable<SealView['payment']> }) {
+export function PayRecord({ payment, problem }: { payment: NonNullable<SealView['payment']>; problem: string | null }) {
   return (
     <div className="pay">
       <QrCode value={payment.uri} label="Payment link as a QR code" />
       <div>
+        {problem && (
+          <Notice tone="wait" title="Our relay has trouble">
+            {problem} You can also send the record yourself. If both arrive, it still counts once.
+          </Notice>
+        )}
         <strong>Send the record from your own wallet</strong>
         <p>
           Scan the code with a testnet wallet, or open the link. The memo is the signed record, so send it unchanged. The
@@ -86,6 +91,24 @@ export function PayRecord({ payment }: { payment: NonNullable<SealView['payment'
       </div>
     </div>
   );
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Orders of this workspace that still matter, newest first. After a reload nobody pays twice. */
+export function useOrders(product: Product): OrderView[] {
+  const { api, buyer } = useSession();
+  const { data } = useQuery({
+    queryKey: ['orders', buyer?.token],
+    queryFn: () => api.orders(buyer!.token),
+    enabled: buyer !== null,
+    staleTime: Infinity,
+  });
+  return (data ?? []).filter((order) => {
+    // An open order with money in it stays useful. Anything else is of interest for a day.
+    const open = order.status !== 'used' && order.received > 0;
+    return order.product === product && (open || Date.now() - order.createdAt < DAY_MS);
+  });
 }
 
 /** Watches one order until it is paid. */

@@ -215,9 +215,12 @@ export function Dialog({
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
+    if (!open) return dialog.close();
+    if (!dialog.open) dialog.showModal();
+    // The first field, or the heading when a new step has nothing to fill in. Otherwise the browser
+    // would choose the close button, and the first space in a name would close the dialog.
+    (dialog.querySelector<HTMLElement>('[data-autofocus]') ?? dialog.querySelector('h2'))?.focus();
+  }, [open, title]);
   return (
     <dialog
       ref={ref}
@@ -231,7 +234,9 @@ export function Dialog({
       {open && (
         <>
           <div className="dialog__head">
-            <h2 id={id}>{title}</h2>
+            <h2 id={id} tabIndex={-1}>
+              {title}
+            </h2>
             <button type="button" className="icon-button" onClick={onClose} aria-label="Close">
               <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
                 <path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.6" />

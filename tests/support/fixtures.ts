@@ -23,8 +23,11 @@ export const REQUIREMENTS_CHANGED = 'The supplier provides 90 days of support af
 export const PROPOSAL = 'Total price for the work described above: $15,000.';
 export const PROPOSAL_CHANGED = 'Total price for the work described above: $19,000.';
 
+const RECORD_ADDRESS = 'utest1exampleaddress';
+
 export async function makeRound(options: { secret?: number; salt?: number; requirements?: string; deadline?: number } = {}) {
   const keys = workspaceKeys(testSecret(options.secret ?? 1));
+  const signing = keys.signingFor(RECORD_ADDRESS);
   const manifest: RoundManifest = {
     protocol: PROTOCOL,
     kind: 'round',
@@ -32,20 +35,20 @@ export async function makeRound(options: { secret?: number; salt?: number; requi
     title: 'Security review of a payments library',
     buyer: {
       name: 'Openwissel Foundation',
-      signingKey: keys.signing.publicKey,
+      signingKey: signing.publicKey,
       sealingKey: await sealingPublicKey(keys.sealingSeed),
     },
     deadline: options.deadline ?? DEADLINE,
-    recordAddress: 'utest1exampleaddress',
+    recordAddress: RECORD_ADDRESS,
     documents: [await entry('requirements.pdf', options.requirements ?? REQUIREMENTS)],
   };
   const opening: Opening<RoundManifest> = { manifest, salt: testSecret(options.salt ?? 2) };
   const commitment = commit(opening);
   const memo = signRecord(
-    { kind: 'round', deadline: manifest.deadline, commitment, key: keys.signing.publicKey },
-    keys.signing.secretKey,
+    { kind: 'round', deadline: manifest.deadline, commitment, key: signing.publicKey },
+    signing.secretKey,
   );
-  return { keys, opening, commitment, memo, receipt: makeRoundReceipt(opening, memo) };
+  return { keys, signing, opening, commitment, memo, receipt: makeRoundReceipt(opening, memo) };
 }
 
 export type TestRound = Awaited<ReturnType<typeof makeRound>>;

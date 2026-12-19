@@ -56,16 +56,17 @@ export const workspace = {
     const file = { format: 'qalyp-proof-workspace/1', secret: workspace.ensure(), savedAt: new Date().toISOString() };
     return JSON.stringify(file, null, 2);
   },
-  /** Replaces the workspace of this browser with the one in a key file. */
-  restore(text: string): boolean {
+  /** The secret in a key file, or `null` when the file is something else. */
+  readKeyFile(text: string): string | null {
     try {
-      const parsed = keyFileSchema.safeParse(JSON.parse(text));
-      if (!parsed.success) return false;
-      write(WORKSPACE, parsed.data.secret);
-      return true;
+      return keyFileSchema.parse(JSON.parse(text)).secret;
     } catch {
-      return false;
+      return null;
     }
+  },
+  /** Replaces the workspace of this browser. The old secret is gone afterwards. */
+  replace(secret: string): void {
+    write(WORKSPACE, secret);
   },
 };
 
@@ -86,10 +87,16 @@ export const invitations = {
     write(INVITATIONS, { ...all, [secret]: fresh });
     return fresh;
   },
-  save(secret: string, change: Partial<SavedInvitation>): SavedInvitation {
-    const all = invitationsSchema.parse(read(INVITATIONS) ?? {});
-    const next = { ...invitations.open(secret), ...change };
-    write(INVITATIONS, { ...all, [secret]: next });
+  /** Adds to what is stored, so two tabs with the same invitation cannot lose each other's receipts. */
+  save(secret: string, change: { name?: string; receipt?: BidReceipt }): SavedInvitation {
+    const stored = invitations.open(secret);
+    const receipts = stored.receipts.filter((receipt) => receipt.memo !== change.receipt?.memo);
+    const next: SavedInvitation = {
+      ownSecret: stored.ownSecret,
+      name: change.name ?? stored.name,
+      receipts: change.receipt ? [...receipts, change.receipt] : receipts,
+    };
+    write(INVITATIONS, { ...invitationsSchema.parse(read(INVITATIONS) ?? {}), [secret]: next });
     return next;
   },
 };

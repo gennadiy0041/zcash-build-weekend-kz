@@ -23,7 +23,8 @@ type Session = {
   buyer: Buyer | null;
   /** Creates the workspace of this browser when it is needed for the first time. */
   ensureBuyer: () => Buyer;
-  restoreBuyer: (keyFile: string) => boolean;
+  /** Switches this browser to the workspace of another secret. */
+  switchBuyer: (secret: string) => void;
 };
 
 const SessionContext = createContext<Session | null>(null);
@@ -41,13 +42,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setBuyer(created);
     return created;
   }, [buyer]);
-  const restoreBuyer = useCallback((keyFile: string) => {
-    if (!workspace.restore(keyFile)) return false;
+  const switchBuyer = useCallback((secret: string) => {
+    workspace.replace(secret);
     queries.clear();
-    setBuyer(makeBuyer(workspace.ensure()));
-    return true;
+    setBuyer(makeBuyer(secret));
   }, []);
-  const session = useMemo(() => ({ api, buyer, ensureBuyer, restoreBuyer }), [buyer, ensureBuyer, restoreBuyer]);
+  const session = useMemo(() => ({ api, buyer, ensureBuyer, switchBuyer }), [buyer, ensureBuyer, switchBuyer]);
   return (
     <QueryClientProvider client={queries}>
       <SessionContext value={session}>{children}</SessionContext>

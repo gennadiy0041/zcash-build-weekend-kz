@@ -15,8 +15,8 @@ export const newSecret = (): string => toBase64url(randomBytes(32));
 
 export type SigningKey = { publicKey: string; secretKey: Uint8Array };
 
-function signingKey(secret: string): SigningKey {
-  const secretKey = derive(secret, 'signing');
+function signingKey(secret: string, purpose = 'signing'): SigningKey {
+  const secretKey = derive(secret, purpose);
   return { secretKey, publicKey: toBase64url(ed25519.getPublicKey(secretKey)) };
 }
 
@@ -28,7 +28,11 @@ export function workspaceKeys(secret: string) {
     storageKey: derive(secret, 'workspace-storage'),
     /** Input key material for the HPKE key pair that receives opened bids. */
     sealingSeed: derive(secret, 'sealing'),
-    signing: signingKey(secret),
+    /**
+     * Every round has its own signing key. A signed record of one round is therefore worthless in
+     * another one, and nobody can link two rounds of a buyer by their key.
+     */
+    signingFor: (recordAddress: string): SigningKey => signingKey(secret, `signing/${recordAddress}`),
   };
 }
 

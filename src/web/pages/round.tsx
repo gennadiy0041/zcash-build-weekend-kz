@@ -1,19 +1,20 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import type { OpenedRound, Supplier } from '../../client/buyer.ts';
+import { FileProblem } from '../../client/files.ts';
 import type { LocalFile } from '../../client/files.ts';
 import { verifyOnline } from '../../client/verifier.ts';
 import { fingerprint } from '../../protocol/keys.ts';
 import { LIMITS } from '../../protocol/manifest.ts';
 import type { BidReceipt } from '../../protocol/receipt.ts';
-import { readInbox } from '../../protocol/records.ts';
+import { readInbox, termsOf } from '../../protocol/records.ts';
 import type { RankedBid } from '../../protocol/records.ts';
 import { utcTime } from '../../protocol/verify.ts';
 import type { Report } from '../../protocol/verify.ts';
 import { CopyField, Notice, Source, Spinner } from '../components/basics.tsx';
 import { Dialog, Field, FileList } from '../components/forms.tsx';
-import { marksOf, outcomeOfRecords, outcomeOfReport, recordOf, Register } from '../components/register.tsx';
+import { marksOf, outcomeOfRecords, outcomeOfReport, recordOf, Register, rowButtonId } from '../components/register.tsx';
 import type { Outcome, RegisterRow } from '../components/register.tsx';
 import { ReportView } from '../components/report.tsx';
 import { PhaseTag, SealProgress, TimeLeft } from '../components/round-parts.tsx';
@@ -25,8 +26,10 @@ import { useSession } from '../session.tsx';
 /** One line of the register: an invited supplier with everything the chain says about it. */
 type Entry = { supplier: Supplier; bids: RankedBid[]; counts: RankedBid | null };
 
-type Opened = { receipt: BidReceipt; files: LocalFile[]; report: Report };
+/** A proposal that was decrypted in this browser. Its result is computed again while blocks arrive. */
+type Opened = { receipt: BidReceipt; files: LocalFile[] };
 type OpenedBids = { [supplier: string]: Opened };
+type Reports = { [supplier: string]: Report | undefined };
 
 export function RoundPage() {
   const { id = '' } = useParams();
@@ -77,7 +80,7 @@ function NotYours() {
 }
 
 function RoundView({ round }: { round: OpenedRound }) {
-  const inbox = useMemo(() => readInbox(round.evidence, round), [round]);
+  const inbox = useMemo(() => readInbox(round.evidence, termsOf(round.receipt.opening)), [round]);
   const entries = useMemo(
     () =>
       round.suppliers
@@ -90,11 +93,13 @@ function RoundView({ round }: { round: OpenedRound }) {
   );
   const [selected, setSelected] = useState<string | null>(null);
   const [opened, setOpened] = useState<OpenedBids>({});
+  const reports = useReports(opened);
   const [inviting, setInviting] = useState(false);
   const sealed = round.seal.progress === 'recorded';
   const current = entries.find((entry) => entry.supplier.id === selected) ?? null;
   const sealedCount = entries.filter((entry) => entry.counts).length;
-  const result = current && opened[current.supplier.id];
+  const result = current && reports[current.supplier.id];
+  const invitationsLeft = round.invitationLimit - entries.length;
 
   return (
     <>
@@ -110,10 +115,15 @@ function RoundView({ round }: { round: OpenedRound }) {
               <span className="tag">Zcash testnet</span>
             </p>
           </div>
-          {round.phase === 'open' && entries.length < round.invitationLimit && (
+          {round.phase === 'open' && invitationsLeft > 0 && (
             <button type="button" className="button" onClick={() => setInviting(true)}>
               Invite a supplier
             </button>
+          )}
+          {round.phase === 'open' && invitationsLeft <= 0 && (
+            <p className="fine">
+              All {round.invitationLimit} invitations of this round are used. A free round has 3, a paid one 10.
+            </p>
           )}
         </header>
         {!sealed && (
@@ -122,7 +132,7 @@ function RoundView({ round }: { round: OpenedRound }) {
               <h2>Sealing your requirements</h2>
               <p>You can invite suppliers now. They see the requirements as soon as the record is in a block.</p>
             </div>
-            <SealProgress seal={round.seal} />
+            <SealProgress seal={round.seal} phase={round.phase} />
           </section>
         )}
         {round.phase === 'closing' && (
@@ -182,7 +192,7 @@ function RoundView({ round }: { round: OpenedRound }) {
 
       <div className={`desk ${current ? 'desk--open' : ''}`}>
         <Register
-          rows={rowsOf(round, entries, opened)}
+          rows={rowsOf(round, entries, reports)}
           deadline={round.deadline}
           since={Math.floor(round.createdAt / 1000)}
           selected={selected}
@@ -205,29 +215,49 @@ function RoundView({ round }: { round: OpenedRound }) {
             round={round}
             entry={current}
             opened={opened[current.supplier.id] ?? null}
-            onOpened={(result) => setOpened((all) => ({ ...all, [current.supplier.id]: result }))}
-            onClose={() => setSelected(null)}
+            report={result ?? null}
+            onOpened={(proposal) => setOpened((all) => ({ ...all, [current.supplier.id]: proposal }))}
+            onClose={() => {
+              setSelected(null);
+              document.getElementById(rowButtonId(current.supplier.id))?.focus();
+            }}
           />
         )}
       </div>
       {result && (
         <section className="opened" id="result" key={current!.supplier.id}>
-          <ReportView report={result.report} />
+          <ReportView report={result} />
         </section>
       )}
 
       <div className="page page--wide page--tight">
-        <Exports round={round} entries={entries} opened={opened} onOpened={(results) => setOpened((all) => ({ ...all, ...results }))} />
+        <Exports round={round} entries={entries} opened={opened} onOpened={(more) => setOpened((all) => ({ ...all, ...more }))} />
       </div>
       <InviteDialog round={round} open={inviting} onClose={() => setInviting(false)} />
     </>
   );
 }
 
+/** Verifies every opened proposal, and again every ten seconds while confirmations are missing. */
+function useReports(opened: OpenedBids): Reports {
+  const { api } = useSession();
+  const ids = Object.keys(opened);
+  const results = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: ['opened', opened[id]!.receipt.memo],
+      queryFn: () => verifyOnline(api, opened[id]!.receipt, opened[id]!.files.map((file) => file.entry)),
+      staleTime: Infinity,
+      refetchInterval: (query: { state: { data?: Report } }) =>
+        query.state.data?.verdict.code === 'confirming' ? 10_000 : (false as const),
+    })),
+  });
+  return Object.fromEntries(ids.map((id, index) => [id, results[index]!.data]));
+}
+
 // Register ---------------------------------------------------------------------------------------
 
-function outcomeOf({ supplier, bids }: Entry, round: OpenedRound, opened?: Opened): Outcome {
-  if (opened) return outcomeOfReport(opened.report);
+function outcomeOf({ supplier, bids }: Entry, round: OpenedRound, report?: Report): Outcome {
+  if (report) return outcomeOfReport(report);
   const recorded = outcomeOfRecords(bids, round.deadline);
   if (recorded) return recorded;
   const moving = supplier.seals.some((seal) => ['queued', 'sending', 'sent', 'waiting'].includes(seal.progress));
@@ -238,7 +268,7 @@ function outcomeOf({ supplier, bids }: Entry, round: OpenedRound, opened?: Opene
     : { glyph: 'none', tone: 'is-muted', title: 'Invited', note: 'Not accepted yet' };
 }
 
-function rowsOf(round: OpenedRound, entries: Entry[], opened: OpenedBids): RegisterRow[] {
+function rowsOf(round: OpenedRound, entries: Entry[], reports: Reports): RegisterRow[] {
   const { blockTime, height } = round.seal;
   const own: RegisterRow = {
     id: 'requirements',
@@ -261,7 +291,7 @@ function rowsOf(round: OpenedRound, entries: Entry[], opened: OpenedBids): Regis
       marks: marksOf(entry.bids),
       empty: 'Nothing recorded',
       record: recordOf(entry.bids),
-      outcome: outcomeOf(entry, round, opened[entry.supplier.id]),
+      outcome: outcomeOf(entry, round, reports[entry.supplier.id]),
     })),
   ];
 }
@@ -274,17 +304,19 @@ function SupplierPanel({
   round,
   entry,
   opened,
+  report,
   onOpened,
   onClose,
 }: {
   round: OpenedRound;
   entry: Entry;
   opened: Opened | null;
+  report: Report | null;
   onOpened: (opened: Opened) => void;
   onClose: () => void;
 }) {
   const { supplier, bids, counts } = entry;
-  const { api, buyer } = useSession();
+  const { buyer } = useSession();
   const queries = useQueryClient();
   const opening = useTask();
   const revoking = useTask();
@@ -317,12 +349,18 @@ function SupplierPanel({
               </button>
             )}
           />
-          <p className="panel__note">
-            These files were decrypted in this browser. {opened.report.verdict.summary}
-          </p>
-          <a className="button button--quiet" href="#result">
-            See the full result
-          </a>
+          {report ? (
+            <>
+              <p className="panel__note">These files were decrypted in this browser. {report.verdict.summary}</p>
+              <a className="button button--quiet" href="#result">
+                See the full result
+              </a>
+            </>
+          ) : (
+            <p className="loading">
+              <Spinner label="" /> Comparing them with the record on Zcash
+            </p>
+          )}
         </>
       ) : (
         <>
@@ -363,11 +401,7 @@ function SupplierPanel({
                 className="button"
                 disabled={opening.running}
                 onClick={() =>
-                  void opening.run(async () => {
-                    const proposal = await buyer!.openProposal(round.id, released.commitment);
-                    const report = await verifyOnline(api, proposal.receipt, proposal.files.map((file) => file.entry));
-                    onOpened({ ...proposal, report });
-                  })
+                  void opening.run(async () => onOpened(await buyer!.openProposal(round.id, released.commitment)))
                 }
               >
                 {opening.running && <Spinner label="Opening" />}
@@ -448,27 +482,31 @@ function Exports({
     void reporting.run(async () => {
       const requirements = await buyer!.requirements(round.id);
       const own = await verifyOnline(api, round.receipt, requirements.map((file) => file.entry));
-      const results: OpenedBids = {};
-      for (const { supplier } of entries) {
+      const proposals: OpenedBids = {};
+      const reports = [own];
+      const others: { name: string; status: string; note: string }[] = [];
+      for (const entry of entries) {
+        const { supplier } = entry;
         const released = supplier.proposals.find((proposal) => proposal.released);
-        if (!released || opened[supplier.id]) continue;
-        const proposal = await buyer!.openProposal(round.id, released.commitment);
-        results[supplier.id] = {
-          ...proposal,
-          report: await verifyOnline(api, proposal.receipt, proposal.files.map((file) => file.entry)),
-        };
+        if (!released) {
+          const { title, note } = outcomeOf(entry, round);
+          others.push({ name: supplier.name, status: title, note });
+          continue;
+        }
+        try {
+          const proposal = opened[supplier.id] ?? (await buyer!.openProposal(round.id, released.commitment));
+          proposals[supplier.id] = proposal;
+          // Verified at this moment, so the report never repeats an older result.
+          reports.push(await verifyOnline(api, proposal.receipt, proposal.files.map((file) => file.entry)));
+        } catch (error) {
+          // One unreadable proposal must not stop the report about all the others.
+          if (!(error instanceof FileProblem)) throw error;
+          others.push({ name: supplier.name, status: 'Not readable', note: error.message });
+        }
       }
-      onOpened(results);
-      const all = { ...opened, ...results };
-      const reports = [own, ...entries.flatMap(({ supplier }) => (all[supplier.id] ? [all[supplier.id]!.report] : []))];
-      const missing = entries
-        .filter(({ supplier }) => !all[supplier.id])
-        .map((entry) => {
-          const outcome = outcomeOf(entry, round);
-          return { name: entry.supplier.name, status: outcome.title, note: outcome.note };
-        });
+      onOpened(proposals);
       const { reportPdf } = await import('../lib/report-pdf.ts');
-      saveFile(`${slug}-report.pdf`, await reportPdf(reports, { title: round.terms.title, others: missing }));
+      saveFile(`${slug}-report.pdf`, await reportPdf(reports, { title: round.terms.title, others }));
     });
 
   return (
@@ -618,9 +656,9 @@ function InviteDialog({ round, open, onClose }: { round: OpenedRound; open: bool
               <input
                 {...ids}
                 className="input"
+                data-autofocus
                 value={name}
                 maxLength={LIMITS.party}
-                autoFocus
                 required
                 onChange={(event) => setName(event.target.value)}
               />

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { parseMemo } from '../protocol/memo.ts';
 import { parseReceipt } from '../protocol/receipt.ts';
 import type { AuditKey, BidReceipt, Receipt, RoundReceipt } from '../protocol/receipt.ts';
-import { readInbox } from '../protocol/records.ts';
+import { readInbox, termsOf } from '../protocol/records.ts';
 import type { Evidence } from '../protocol/records.ts';
 import type { DemoRound, EvidenceResponse } from '../shared/api.ts';
 import type { Logger } from './logger.ts';
@@ -112,7 +112,7 @@ export class Demo {
     const { record } = parsed;
     if ((record.kind === 'round' ? record.commitment : record.round) !== own.record.commitment) return null;
     const { manifest } = this.#round.round.receipt.opening;
-    const { roundRecord } = readInbox(this.#evidence, { commitment: own.record.commitment, deadline: manifest.deadline });
+    const { roundRecord } = readInbox(this.#evidence, termsOf(this.#round.round.receipt.opening));
     const keys = new Set([
       manifest.buyer.signingKey,
       ...this.#round.suppliers.flatMap(({ bids }) => bids.map((bid) => bid.receipt.opening.manifest.supplier.signingKey)),

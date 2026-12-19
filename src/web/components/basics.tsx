@@ -88,6 +88,7 @@ export const VERDICT_LOOK: { [V in VerdictCode]: { glyph: GlyphName; tone: 'pass
   confirming: { glyph: 'waiting', tone: 'wait' },
   missing: { glyph: 'none', tone: 'fail' },
   'wrong-key': { glyph: 'changed', tone: 'fail' },
+  'unsealed-terms': { glyph: 'none', tone: 'fail' },
   incomplete: { glyph: 'waiting', tone: 'muted' },
   'receipt-altered': { glyph: 'changed', tone: 'fail' },
 };

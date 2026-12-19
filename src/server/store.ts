@@ -77,8 +77,8 @@ CREATE TABLE IF NOT EXISTS orders (
   txid TEXT,
   paid_at INTEGER,
   used_at INTEGER,
-  cost_cents REAL,                     -- what Overpay charged, for reviews
-  result TEXT,                         -- review shown to the buyer, deleted after a day
+  cost_cents REAL NOT NULL DEFAULT 0,  -- what Overpay charged, failed attempts included
+  result TEXT,                         -- finished review, emptied after a day
   created_at INTEGER NOT NULL
 ) STRICT;
 
@@ -156,7 +156,7 @@ export type OrderRow = {
   txid: string | null;
   paid_at: number | null;
   used_at: number | null;
-  cost_cents: number | null;
+  cost_cents: number;
   result: string | null;
   created_at: number;
 };
@@ -519,22 +519,23 @@ export class Store {
     return this.#run('UPDATE orders SET used_at = ? WHERE id = ? AND paid_at IS NOT NULL AND used_at IS NULL', Date.now(), id) === 1;
   }
 
-  /** Gives a used order back, for example when the AI service failed. */
-  releaseOrder(id: string): void {
-    this.#run('UPDATE orders SET used_at = NULL WHERE id = ? AND result IS NULL', id);
+  /** Gives a used order back when the AI service failed, and remembers what the attempt cost us. */
+  releaseOrder(id: string, costCents: number): void {
+    this.#run('UPDATE orders SET used_at = NULL, cost_cents = cost_cents + ? WHERE id = ? AND result IS NULL', costCents, id);
   }
 
   /** A restart ends a running review. The order becomes usable again. */
   releaseInterruptedReviews(): void {
-    this.#run("UPDATE orders SET used_at = NULL WHERE product = 'review' AND result IS NULL AND cost_cents IS NULL");
+    this.#run("UPDATE orders SET used_at = NULL WHERE product = 'review' AND result IS NULL");
   }
 
   finishReview(id: string, result: string, costCents: number): void {
-    this.#run('UPDATE orders SET result = ?, cost_cents = ? WHERE id = ?', result, costCents, id);
+    this.#run('UPDATE orders SET result = ?, cost_cents = cost_cents + ? WHERE id = ?', result, costCents, id);
   }
 
+  /** Empties old results. An empty one still says that the review was delivered. */
   forgetReviews(olderThan: number): void {
-    this.#run("UPDATE orders SET result = NULL WHERE product = 'review' AND used_at < ?", olderThan);
+    this.#run("UPDATE orders SET result = '' WHERE product = 'review' AND result IS NOT NULL AND used_at < ?", olderThan);
   }
 
   // Chain cache ------------------------------------------------------------------------------
@@ -563,7 +564,11 @@ export class Store {
     });
   }
 
+  /** In the order of the chain, so the first copy of a repeated record comes first. */
   payments(account: string): PaymentRow[] {
-    return this.#all('SELECT * FROM payments WHERE account = ?', account);
+    return this.#all(
+      'SELECT * FROM payments WHERE account = ? ORDER BY height IS NULL, height, transaction_index, output_index',
+      account,
+    );
   }
 }

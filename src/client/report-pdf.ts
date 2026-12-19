@@ -4,7 +4,7 @@ import type { Color, PDFFont, PDFPage } from 'pdf-lib';
 import { countDifferences, DOTS_PER_ROW, dotsOf } from '../protocol/dots.ts';
 import type { Dot } from '../protocol/dots.ts';
 import { utcTime } from '../protocol/verify.ts';
-import type { CheckId, CheckStatus, Provenance, Report } from '../protocol/verify.ts';
+import type { CheckStatus, Provenance, Report } from '../protocol/verify.ts';
 
 /**
  * Verification reports as a PDF file. The document is created where the check ran, in the
@@ -36,6 +36,7 @@ const TONES: { [C in Report['verdict']['code']]: Color } = {
   confirming: WAIT,
   missing: FAIL,
   'wrong-key': FAIL,
+  'unsealed-terms': FAIL,
   incomplete: INK_3,
   'receipt-altered': FAIL,
 };
@@ -45,12 +46,6 @@ const SOURCE_NAMES: { [P in Provenance]: string } = {
   receipt: 'From the receipt',
   zcash: 'Read from Zcash',
   server: 'Reported by Qalyp server',
-};
-const SOURCE_OF_CHECK: { [C in CheckId]: Provenance } = {
-  integrity: 'device',
-  inclusion: 'zcash',
-  deadline: 'zcash',
-  identity: 'server',
 };
 const STANDING: { [S in Report['subject']['history'][number]['standing']]: string } = {
   effective: 'Counts',
@@ -159,7 +154,7 @@ function drawReport(sheet: Sheet, report: Report): void {
       [
         { text: check.title, x: 18, width: 130, font: 'bold' },
         { text: check.summary, x: 156, width: WIDTH - 156 - 136, color: INK_2 },
-        { text: SOURCE_NAMES[SOURCE_OF_CHECK[check.id]], x: WIDTH - 122, width: 122, size: 9, color: INK_3 },
+        { text: SOURCE_NAMES[check.from], x: WIDTH - 122, width: 122, size: 9, color: INK_3 },
       ],
       (y) => sheet.mark(check.status, 5, y + 3.4),
     );
@@ -223,7 +218,7 @@ function drawSeals(sheet: Sheet, recorded: string, recomputed: string | null, in
   }
   sheet.gap(side + 8);
   sheet.columns([
-    { text: 'Recorded seal', x: 0, width: side + 40, font: 'bold' },
+    { text: inChain ? 'Recorded seal' : 'Seal in the receipt', x: 0, width: side + 40, font: 'bold' },
     { text: 'Seal of these files', x: second, width: WIDTH - second, font: 'bold' },
   ], undefined, 0);
   sheet.columns([

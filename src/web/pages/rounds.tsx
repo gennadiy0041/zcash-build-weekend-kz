@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import type { ListedRound } from '../../client/buyer.ts';
+import type { LocalFile } from '../../client/files.ts';
 import { Glyph, Notice, Source, Spinner } from '../components/basics.tsx';
 import { FileDrop } from '../components/forms.tsx';
 import { PhaseTag, TimeLeft } from '../components/round-parts.tsx';
@@ -119,10 +120,25 @@ function RoundTable({ rounds }: { rounds: ListedRound[] }) {
 
 /** Backup and restore. Losing the key means losing the ability to open proposals. */
 function WorkspaceKey({ hasRounds }: { hasRounds: boolean }) {
-  const { buyer, restoreBuyer } = useSession();
-  const [message, setMessage] = useState<'restored' | 'invalid' | null>(null);
+  const { buyer, switchBuyer } = useSession();
+  const [message, setMessage] = useState<'switched' | 'invalid' | null>(null);
+  /** Another workspace that waits for a yes, because the current one has rounds. */
+  const [pending, setPending] = useState<string | null>(null);
+  const save = () => saveFile('qalyp-workspace-key.json', workspace.keyFile());
+  const switchTo = (secret: string) => {
+    switchBuyer(secret);
+    setPending(null);
+    setMessage('switched');
+  };
+  const take = ([file]: LocalFile[]) => {
+    const secret = file ? workspace.readKeyFile(textOf(file)) : null;
+    setPending(null);
+    if (!secret) setMessage('invalid');
+    else if (hasRounds && secret !== workspace.secret()) setPending(secret);
+    else switchTo(secret);
+  };
   return (
-    <details className="workspace-key" open={hasRounds ? undefined : false}>
+    <details className="workspace-key">
       <summary>Key file for this workspace</summary>
       <div>
         <p>
@@ -130,34 +146,44 @@ function WorkspaceKey({ hasRounds }: { hasRounds: boolean }) {
           want to use another browser, or if this one may be cleared. Anyone with the file can read your rounds.
         </p>
         <div className="workspace-key__actions">
-          <button
-            type="button"
-            className="button button--quiet"
-            disabled={!buyer}
-            onClick={() => saveFile('qalyp-workspace-key.json', workspace.keyFile())}
-          >
+          <button type="button" className="button button--quiet" disabled={!buyer} onClick={save}>
             Save the key file
           </button>
           <FileDrop
             title="Drop a key file to switch to its workspace."
-            hint="This replaces the workspace in this browser"
+            hint="Read on this device"
             multiple={false}
             accept="application/json,.json"
-            onFiles={([file]) => {
-              if (!file) return;
-              let text = '';
-              try {
-                text = fromUtf8(file.bytes);
-              } catch {
-                // Not a text file: handled as an invalid key file below.
-              }
-              setMessage(restoreBuyer(text) ? 'restored' : 'invalid');
-            }}
+            onFiles={take}
           />
         </div>
-        {message === 'restored' && <Notice tone="pass" title="The workspace was opened in this browser." />}
+        {pending && (
+          <Notice tone="wait" title="This browser already has a workspace with rounds">
+            <p>Switching removes its key from this browser. Without a saved key file nobody can open those rounds again.</p>
+            <div className="actions">
+              <button type="button" className="button" onClick={save}>
+                Save the current key file
+              </button>
+              <button type="button" className="button button--quiet" onClick={() => switchTo(pending)}>
+                Switch now
+              </button>
+              <button type="button" className="button button--quiet" onClick={() => setPending(null)}>
+                Cancel
+              </button>
+            </div>
+          </Notice>
+        )}
+        {message === 'switched' && <Notice tone="pass" title="The workspace was opened in this browser." />}
         {message === 'invalid' && <Notice tone="fail" title="This is not a Qalyp Proof key file." />}
       </div>
     </details>
   );
+}
+
+function textOf(file: LocalFile): string {
+  try {
+    return fromUtf8(file.bytes);
+  } catch {
+    return '';
+  }
 }

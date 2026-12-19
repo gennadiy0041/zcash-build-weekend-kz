@@ -17,6 +17,7 @@ import type {
 import type { Billing } from './billing.ts';
 import type { ChainReader } from './chain/reader.ts';
 import type { Registry } from './keystore.ts';
+import type { Logger } from './logger.ts';
 import { roundAccount } from './monitor.ts';
 import type { Monitor } from './monitor.ts';
 import { notFound, Problem } from './problem.ts';
@@ -46,6 +47,7 @@ type Dependencies = {
   reader: ChainReader;
   registry: Registry;
   billing: Billing;
+  log: Logger;
   now?: () => number;
 };
 
@@ -57,6 +59,7 @@ export class Rounds {
   readonly #reader: ChainReader;
   readonly #registry: Registry;
   readonly #billing: Billing;
+  readonly #log: Logger;
   readonly #now: () => number;
 
   constructor(dependencies: Dependencies) {
@@ -66,16 +69,29 @@ export class Rounds {
     this.#reader = dependencies.reader;
     this.#registry = dependencies.registry;
     this.#billing = dependencies.billing;
+    this.#log = dependencies.log;
     this.#now = dependencies.now ?? (() => Math.floor(Date.now() / 1000));
   }
 
-  /** Watches every published round again after a restart. */
+  /**
+   * Watches every published round: all of them after a restart, and later the ones that could not
+   * be added because the network failed at that moment.
+   */
   async resume(): Promise<void> {
-    for (const round of this.#store.sealedRounds()) await this.#watch(round);
+    for (const round of this.#store.sealedRounds()) {
+      if (this.#monitor.isWatching(roundAccount(round.id))) continue;
+      const { viewingKey, fromHeight } = this.#auditKey(round);
+      try {
+        await this.#monitor.watch({ key: roundAccount(round.id), viewingKey, fromHeight });
+      } catch (error) {
+        this.#log.warn('A round cannot be watched yet, it will be tried again', error);
+      }
+    }
   }
 
   /** Called after each read of the chain. */
-  onRead(): void {
+  async onRead(): Promise<void> {
+    await this.resume();
     const { clock } = this.#monitor;
     if (!clock) return;
     for (const round of this.#published(this.#store.sealedRounds())) {
@@ -170,7 +186,8 @@ export class Rounds {
         method: input.method,
       });
     });
-    await this.#watch(this.#store.round(roundId)!);
+    // From here on the round exists, so a network problem must not look like a failed request.
+    await this.resume();
     void this.#relay.work();
     return this.detail(workspaceId, roundId);
   }
@@ -206,7 +223,9 @@ export class Rounds {
           supplierKey: invitation.supplier_key,
           acceptedAt: invitation.accepted_at,
           revokedAt: invitation.revoked_at,
-          seals: this.#store.sealsOfInvitation(invitation.id).map((seal) => this.#sealView(round, seal)),
+          seals: this.#store
+            .sealsOfInvitation(invitation.id)
+            .map((seal) => ({ progress: this.#sealView(round, seal).progress })),
           proposals: own
             .filter((proposal) => this.#store.sealByCommitment(proposal.commitment) !== null)
             .map((proposal) => ({
@@ -411,7 +430,9 @@ export class Rounds {
     const invited =
       record.kind === 'round'
         ? record.key === round.buyer_key
-        : this.#store.invitationsOf(round.id).some((invitation) => invitation.supplier_key === record.key);
+        : this.#store
+            .invitationsOf(round.id)
+            .some((invitation) => invitation.supplier_key === record.key && invitation.revoked_at === null);
     const payment = this.#payments(round).find((candidate) => candidate.memo === memo);
     return {
       evidence: this.#evidence(round, record.kind === 'bid' ? record.key : ''),
@@ -423,11 +444,6 @@ export class Rounds {
   }
 
   // Helpers ----------------------------------------------------------------------------------
-
-  async #watch(round: RoundRow): Promise<void> {
-    const { viewingKey, fromHeight } = this.#auditKey(round);
-    await this.#monitor.watch({ key: roundAccount(round.id), viewingKey, fromHeight });
-  }
 
   #auditKey(round: RoundRow): AuditKey {
     const account = this.#registry.rounds.find(({ index }) => index === round.account_index);
@@ -518,7 +534,8 @@ export class Rounds {
   }
 
   #inbox(round: LiveRound): Inbox {
-    return readInbox(this.#evidence(round), round);
+    const { commitment, deadline, buyer_key: buyerKey } = round;
+    return readInbox(this.#evidence(round), { commitment, deadline, buyerKey });
   }
 
   /** Commitment of the bid that counts for an invitation, or `null`. */
@@ -579,7 +596,7 @@ export class Rounds {
       progress: payment?.height ? 'recorded' : seal.state,
       problem: payment ? null : seal.problem,
       payment:
-        seal.method === 'wallet' && !payment
+        !payment && (seal.method === 'wallet' || seal.problem !== null)
           ? {
               uri: paymentUri({ address: round.record_address, amount: RECORD_ZATOSHIS, memo: seal.memo }),
               address: round.record_address,

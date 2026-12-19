@@ -1,7 +1,8 @@
 import { FakeOverpay, fixture } from '@overpay/sdk/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Buyer } from '../../src/client/buyer.ts';
-import { normaliseWeights, OverpayAssistant } from '../../src/server/assistant.ts';
+import { normaliseWeights, OverpayAssistant, Reviews, WastedCall } from '../../src/server/assistant.ts';
+import { silentLogger } from '../../src/server/logger.ts';
 import { Problem } from '../../src/server/problem.ts';
 import type { ReviewResponse } from '../../src/shared/api.ts';
 import { testSecret } from '../support/fixtures.ts';
@@ -69,7 +70,7 @@ describe('Overpay inference', () => {
 
   it.each([
     ['an unusable answer', () => deliver({ description: 'I cannot help with that.' }), 'could not be used'],
-    ['an error from the model', () => deliver({ error: true, description: 'x' }), 'reported an error'],
+    ['an error from the model', () => deliver({ error: true, description: 'x' }), 'could not be used'],
     ['a failed order', () => deliver({}, { fulfillment_status: 'failed' }), 'did not finish'],
     [
       'an empty budget',
@@ -88,6 +89,18 @@ describe('Overpay inference', () => {
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(Problem);
     expect((failure as Problem).message).toContain(message);
+  });
+
+  it('reports what an unusable answer cost', async () => {
+    deliver({ tool_calls: [{ function: { name: 'submit_review', arguments: '{"summary": "cut off in the mid' } }] });
+    await expect(assistant().review(TEXT)).rejects.toMatchObject({ code: 'assistant-unreadable', costCents: 1.3125 });
+  });
+
+  it('cuts an answer that is too long instead of wasting it', async () => {
+    deliver(call({ ...sampleReview, summary: 'a'.repeat(2_000), questions: Array.from({ length: 40 }, () => 'Why?') }));
+    const { review } = await assistant().review(TEXT);
+    expect(review.summary).toHaveLength(900);
+    expect(review.questions).toHaveLength(10);
   });
 
   it('makes weights add up to 100', () => {
@@ -157,6 +170,29 @@ describe('paid reviews', () => {
     expect((await server.api.order(token, id)).status).toBe('paid');
     await server.api.startReview(token, id, TEXT);
     expect((await finished(id)).status).toBe('done');
+  });
+
+  it('adds up the cost of failed and finished attempts', async () => {
+    const id = await paidOrder();
+    answers.push(
+      () => Promise.reject(new WastedCall(5.5)),
+      async () => ({ review: sampleReview, costCents: 3, model: 'm' }),
+    );
+    await server.api.startReview(token, id, TEXT);
+    expect(await finished(id)).toMatchObject({ status: 'failed', costCents: 5.5 });
+    await server.api.startReview(token, id, TEXT);
+    expect(await finished(id)).toMatchObject({ status: 'done', costCents: 8.5 });
+  });
+
+  it('forgets the answer after a day, and the order stays used after a restart', async () => {
+    const id = await paidOrder();
+    answers.push(async () => ({ review: sampleReview, costCents: 1, model: 'm' }));
+    await server.api.startReview(token, id, TEXT);
+    await finished(id);
+    server.store.forgetReviews(Date.now() + 1);
+    new Reviews({ store: server.store, assistant: new OverpayAssistant({ token: 't', url: overpay.url, model: 'm', maxCents: 1 }), log: silentLogger });
+    await expect(server.api.review(token, id)).rejects.toMatchObject({ status: 404 });
+    await expect(server.api.startReview(token, id, TEXT)).rejects.toMatchObject({ code: 'order-not-paid' });
   });
 
   it('stops after three failed attempts in a day, so one payment cannot cost us without end', async () => {

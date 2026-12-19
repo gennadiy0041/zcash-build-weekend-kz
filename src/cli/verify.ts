@@ -5,15 +5,14 @@ import { parseArgs } from 'node:util';
 import type { LightClient } from '@zcashlabs/zcash.js';
 import { readFile } from '../client/files.ts';
 import { buildReportPdf } from '../client/report-pdf.ts';
-import { commit } from '../protocol/commitment.ts';
 import { countDifferences } from '../protocol/dots.ts';
 import { fingerprint } from '../protocol/keys.ts';
 import { parseReceipt } from '../protocol/receipt.ts';
 import type { Receipt } from '../protocol/receipt.ts';
-import { readInbox } from '../protocol/records.ts';
+import { readInbox, termsOf } from '../protocol/records.ts';
 import type { BidStanding, Evidence } from '../protocol/records.ts';
-import { duration, evidenceFromProof, RECEIPT_PROBLEMS, utcTime, verify } from '../protocol/verify.ts';
-import type { CheckStatus, Report } from '../protocol/verify.ts';
+import { duration, evidenceFromProofs, proofsOf, RECEIPT_PROBLEMS, utcTime, verify } from '../protocol/verify.ts';
+import type { CheckStatus, PublicTransaction, Report } from '../protocol/verify.ts';
 import { readRound } from '../server/chain/audit.ts';
 import { readTransaction } from '../server/chain/reader.ts';
 import { assertExpectedChain, connect } from '../server/chain/wallets.ts';
@@ -89,17 +88,23 @@ async function checkFiles(light: LightClient, receipt: Receipt, paths: string[])
   return report.verdict.code === 'verified' ? 0 : 1;
 }
 
-/** With the audit key everything in the round is read. Otherwise the delivery proof opens one record. */
+/** With the audit key everything in the round is read. Otherwise the delivery proofs open single records. */
 async function gather(light: LightClient, receipt: Receipt): Promise<{ evidence: Evidence; transaction?: Uint8Array }> {
   const { delivery, auditKey } = receipt;
-  const found = delivery ? await readTransaction(light, delivery.txid) : null;
-  if (auditKey) return { evidence: await readRound(light, auditKey), ...(found ? { transaction: found.raw } : {}) };
-  if (!delivery) {
+  if (!delivery && !auditKey) {
     throw new Error('This receipt was saved too early. Save it again when the record is in a block, or after the round has closed.');
   }
-  if (!found) throw new Error(`The light wallet server does not know transaction ${delivery.txid}.`);
-  const { height: tipHeight } = await light.getTip();
-  return { evidence: evidenceFromProof(receipt, found.raw, { ...found, tipHeight }), transaction: found.raw };
+  const transactions = new Map<string, PublicTransaction>();
+  for (const { txid } of proofsOf(receipt)) {
+    const found = await readTransaction(light, txid);
+    if (!found) throw new Error(`The light wallet server does not know transaction ${txid}.`);
+    transactions.set(txid, found);
+  }
+  const own = delivery && transactions.get(delivery.txid);
+  const evidence = auditKey
+    ? await readRound(light, auditKey)
+    : evidenceFromProofs(receipt, transactions, (await light.getTip()).height);
+  return { evidence, ...(own ? { transaction: own.raw } : {}) };
 }
 
 async function listRecords(light: LightClient, receipt: Receipt): Promise<number> {
@@ -109,7 +114,7 @@ async function listRecords(light: LightClient, receipt: Receipt): Promise<number
   const round = receipt.kind === 'round' ? receipt.opening : receipt.round;
   const { deadline, title, buyer } = round.manifest;
   const evidence = await readRound(light, receipt.auditKey);
-  const inbox = readInbox(evidence, { commitment: commit(round), deadline });
+  const inbox = readInbox(evidence, termsOf(round));
   console.log(`${title}\n${buyer.name}, deadline ${utcTime(deadline)}\n`);
   const bids = [...inbox.bids.entries()].flatMap(([key, records]) =>
     records.map((bid) => ({ ...bid, party: `Supplier ${fingerprint(key)}`, note: STANDING[bid.standing] })),
@@ -140,7 +145,7 @@ function print({ verdict, subject, checks, seals, evidence, limits }: Report): v
   if (subject.supplier) console.log(`Supplier  ${subject.supplier}`);
   console.log(`Deadline  ${utcTime(subject.deadline)}\n`);
   for (const check of checks) console.log(`  ${SIGNS[check.status]}  ${check.title.padEnd(21)} ${check.summary}`);
-  console.log(`\nRecorded seal        ${seals.recorded}`);
+  console.log(`\n${(evidence.height === null ? 'Seal in the receipt' : 'Recorded seal').padEnd(21)}${seals.recorded}`);
   if (seals.recomputed) {
     const different = countDifferences(seals.recorded, seals.recomputed);
     console.log(`Seal of these files  ${seals.recomputed}${different ? `  (${different} of 256 bits differ)` : ''}`);

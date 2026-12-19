@@ -10,6 +10,12 @@ export async function readFile(file: { name: string; arrayBuffer(): Promise<Arra
   return { bytes, entry: { name: file.name, size: bytes.length, sha256: await sha256Hex(bytes) } };
 }
 
+/** Adds files to a selection. A file with the same name replaces the earlier one. */
+export function mergeFiles(current: readonly LocalFile[], added: readonly LocalFile[]): LocalFile[] {
+  const names = new Set(added.map((file) => file.entry.name));
+  return [...current.filter((file) => !names.has(file.entry.name)), ...added];
+}
+
 export class FileProblem extends Error {
   override name = 'FileProblem';
 }

@@ -2,6 +2,7 @@ import type { AccountId, LightClient, TransactionOutput, WalletClient } from '@z
 import { bytesToHex } from '../../disclosure/bytes.ts';
 import { findReceivedOutputs, memoText, orchardReceiver } from '../../disclosure/index.ts';
 import type { OutputDisclosure } from '../../disclosure/index.ts';
+import type { PublicTransaction } from '../../protocol/verify.ts';
 import { addressOfViewingKey, birthdayAt, openWatchOnlyWallet, SHIELDED_ADDRESS } from './wallets.ts';
 import { readBlockTime, readClock, readPoint } from './clock.ts';
 import type { ChainClock } from './clock.ts';
@@ -35,8 +36,6 @@ export interface ChainReader {
   transaction(txid: string): Promise<PublicTransaction | null>;
   close(): Promise<void>;
 }
-
-export type PublicTransaction = { raw: Uint8Array; height: number | null; blockTime: number | null };
 
 export async function readTransaction(light: LightClient, txid: string): Promise<PublicTransaction | null> {
   const transaction = await light.getTransaction({ txid: txid as never });

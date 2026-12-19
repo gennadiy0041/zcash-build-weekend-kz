@@ -1,5 +1,5 @@
 import { ed25519 } from '@noble/curves/ed25519.js';
-import { fromBase64url, toBase64url, utf8 } from './bytes.ts';
+import { fromBase64url, isBase64url, toBase64url, utf8 } from './bytes.ts';
 import { PROTOCOL } from './manifest.ts';
 
 /**
@@ -50,11 +50,13 @@ export function parseMemo(memo: string): ParsedMemo {
   const bid = round ? null : BID.exec(memo);
   const match = round ?? bid;
   if (!match) return { ok: false, reason: 'not-a-record' };
-  const [, body, reference, commitment, key, signature] = match as unknown as string[];
+  const [, body, reference, commitment, key, signature] = match as unknown as [string, string, string, string, string, string];
+  const values = bid ? [reference, commitment, key] : [commitment, key];
+  if (!values.every((value) => isBase64url(value, 32))) return { ok: false, reason: 'not-a-record' };
   const record: Record = round
-    ? { kind: 'round', deadline: Number(reference), commitment: commitment!, key: key! }
-    : { kind: 'bid', round: reference!, commitment: commitment!, key: key! };
-  return verifySignature(body!, key!, signature!) ? { ok: true, record } : { ok: false, reason: 'bad-signature' };
+    ? { kind: 'round', deadline: Number(reference), commitment, key }
+    : { kind: 'bid', round: reference, commitment, key };
+  return verifySignature(body, key, signature) ? { ok: true, record } : { ok: false, reason: 'bad-signature' };
 }
 
 function verifySignature(body: string, key: string, signature: string): boolean {

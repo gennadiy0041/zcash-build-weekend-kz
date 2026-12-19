@@ -7,8 +7,6 @@ import { Glyph, Mark, Notice, Source, Spinner, VERDICT_LOOK } from './basics.tsx
 import { Seal } from './seal.tsx';
 import { SecondSource } from './second-source.tsx';
 
-const SOURCE_OF_CHECK = { integrity: 'device', inclusion: 'zcash', deadline: 'zcash', identity: 'server' } as const;
-
 /** The result of a verification: one verdict and the four separate answers behind it. */
 export function ReportView({ report }: { report: Report }) {
   const { verdict, checks, seals, subject } = report;
@@ -63,12 +61,13 @@ export function ReportView({ report }: { report: Report }) {
 function SealPair({ recorded, recomputed, inChain }: { recorded: string; recomputed: string | null; inChain: boolean }) {
   const different = recomputed ? countDifferences(recorded, recomputed) : null;
   const same = different === 0;
+  const name = inChain ? 'Recorded seal' : 'Seal in the receipt';
   return (
     <div className="seal-pair">
       <figure>
-        <Seal value={recorded} label="Recorded seal" />
+        <Seal value={recorded} label={name} />
         <figcaption>
-          <b>Recorded seal</b>
+          <b>{name}</b>
           <Source from={inChain ? 'zcash' : 'receipt'} />
         </figcaption>
       </figure>
@@ -108,7 +107,7 @@ function CheckRow({ check }: { check: Check }) {
           </button>
         )}
       </div>
-      <Source from={SOURCE_OF_CHECK[check.id]} />
+      <Source from={check.from} />
       {open && (
         <dl className="facts-list">
           {check.facts.map((fact, index) => (
@@ -135,9 +134,11 @@ function FactRow({ fact }: { fact: Fact }) {
         ) : (
           fact.value
         )}
-        {fact.state && <small>{fact.state === 'match' ? 'Same' : 'Different'}</small>}
+        {fact.compared && <small>{fact.state === 'match' ? 'Same' : 'Different'}</small>}
       </dd>
-      <Source from={fact.from} />
+      <dd>
+        <Source from={fact.from} />
+      </dd>
     </div>
   );
 }
@@ -158,7 +159,7 @@ function History({ report }: { report: Report }) {
         <thead>
           <tr>
             <th scope="col">Block</th>
-            <th scope="col">Block time</th>
+            <th scope="col">Block time, UTC</th>
             <th scope="col">Transaction</th>
             <th scope="col">Status</th>
           </tr>

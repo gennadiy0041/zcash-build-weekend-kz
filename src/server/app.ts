@@ -2,6 +2,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import type { Context, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { compress } from 'hono/compress';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { tokenHash } from '../protocol/keys.ts';
@@ -79,27 +80,28 @@ export function createApp(services: Services): Hono<Env> {
   const { store, monitor, relay, rounds, billing, reviews, assistant, reader, demo, log } = services;
   const app = new Hono<Env>();
 
-  app.use(
-    secureHeaders({
-      contentSecurityPolicy: {
-        defaultSrc: ["'none'"],
-        scriptSrc: ["'self'"],
-        styleSrc: ["'self'"],
-        fontSrc: ["'self'"],
-        imgSrc: ["'self'", 'data:', 'blob:'],
-        // The second one is contacted only when someone asks for a second opinion on a block.
-        connectSrc: ["'self'", 'https://api.testnet.zecblock.com'],
-        manifestSrc: ["'self'"],
-        baseUri: ["'none'"],
-        formAction: ["'self'"],
-        frameAncestors: ["'none'"],
-      },
-      // Links carry secrets after `#`. Browsers never put that part into a referrer, and this
-      // header keeps the rest of the address private too.
-      referrerPolicy: 'no-referrer',
-      xFrameOptions: 'DENY',
-    }),
-  );
+  // Links carry secrets after `#`. Browsers never put that part into a referrer, and the first
+  // header keeps the rest of the address private too.
+  const headers = { referrerPolicy: 'no-referrer', xFrameOptions: 'DENY' } as const;
+  const application = secureHeaders({
+    ...headers,
+    contentSecurityPolicy: {
+      defaultSrc: ["'none'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'"],
+      fontSrc: ["'self'"],
+      imgSrc: ["'self'", 'data:', 'blob:'],
+      // The second one is contacted only when someone asks for a second opinion on a block.
+      connectSrc: ["'self'", 'https://api.testnet.zecblock.com'],
+      manifestSrc: ["'self'"],
+      baseUri: ["'none'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"],
+    },
+  });
+  // The PDF viewers of some browsers do not work under the policy of the application.
+  const samples = secureHeaders(headers);
+  app.use((c, next) => (c.req.path.startsWith('/samples/') ? samples : application)(c, next));
 
   app.onError((error, c) => {
     if (error instanceof Problem) return problem(c, error);
@@ -297,24 +299,21 @@ export function createApp(services: Services): Hono<Env> {
 
   if (services.samplesRoot) {
     const root = services.samplesRoot;
-    app.get(
-      '/samples/:folder{documents|round}/*',
-      async (c, next) => {
-        await next();
-        // The PDF viewers of some browsers do not work under the policy of the application.
-        c.res.headers.delete('Content-Security-Policy');
-      },
-      serveStatic({ root, rewriteRequestPath: (path) => path.replace(/^\/samples/, '') }),
-    );
+    const files = serveStatic({ root, rewriteRequestPath: (path) => path.replace(/^\/samples/, '') });
+    app.get('/samples/:folder{documents|round}/*', files);
+    app.get('/samples/*', (c) => c.text('Not found', 404));
   }
 
   if (services.webRoot) {
     const root = services.webRoot;
+    app.use(compress());
     app.use('/assets/*', async (c, next) => {
       await next();
       if (c.res.ok) c.header('Cache-Control', 'public, max-age=31536000, immutable');
     });
     app.get('*', serveStatic({ root }));
+    // After an update an open page can still ask for a script that is gone.
+    app.get('/assets/*', (c) => c.text('Not found', 404));
     // Every other address belongs to the single-page application.
     app.get('*', serveStatic({ root, path: 'index.html' }));
   }

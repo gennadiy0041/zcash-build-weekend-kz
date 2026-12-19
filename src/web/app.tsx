@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createBrowserRouter, Link, NavLink, Outlet, RouterProvider, ScrollRestoration, useLocation } from 'react-router';
 import { Logo } from './components/basics.tsx';
 import { integer } from './lib/format.ts';
@@ -30,9 +30,28 @@ const router = createBrowserRouter([
 export const App = () => <RouterProvider router={router} />;
 
 function Shell() {
+  const { pathname } = useLocation();
+  const shown = useRef(pathname);
+  useEffect(() => {
+    if (shown.current === pathname) return;
+    shown.current = pathname;
+    // A new page starts at its heading, also for people who use a keyboard or a screen reader.
+    const heading = document.querySelector<HTMLElement>('main h1') ?? document.querySelector<HTMLElement>('main');
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }, [pathname]);
   return (
     <>
-      <a className="skip-link" href="#main">
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(event) => {
+          // Following the link would replace the part of the address that holds an invitation secret.
+          event.preventDefault();
+          document.getElementById('main')?.focus();
+        }}
+      >
         Skip to content
       </a>
       <Header />
@@ -74,10 +93,8 @@ const LINKS = [
 
 function Header() {
   const [open, setOpen] = useState(false);
-  const { pathname } = useLocation();
-  useEffect(() => setOpen(false), [pathname]);
   return (
-    <header className="top">
+    <header className="top" onKeyDown={(event) => event.key === 'Escape' && setOpen(false)}>
       <Link className="brand" to="/">
         <Logo />
         Qalyp Proof
@@ -87,13 +104,13 @@ function Header() {
       </button>
       <nav id="navigation" className={open ? 'is-open' : ''} aria-label="Main">
         {LINKS.map(({ to, label }) => (
-          <NavLink key={to} to={to}>
+          <NavLink key={to} to={to} onClick={() => setOpen(false)}>
             {label}
           </NavLink>
         ))}
         <NetworkStatus />
         <ThemeSwitch />
-        <Link className="button button--small" to="/rounds/new">
+        <Link className="button button--small" to="/rounds/new" onClick={() => setOpen(false)}>
           Open a round
         </Link>
       </nav>

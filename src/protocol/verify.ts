@@ -5,8 +5,8 @@ import { fingerprint } from './keys.ts';
 import type { DocumentEntry } from './manifest.ts';
 import { checkReceipt } from './receipt.ts';
 import type { DeliveryProof, Receipt, ReceiptProblem } from './receipt.ts';
-import { confirmations, readInbox, SETTLED_CONFIRMATIONS } from './records.ts';
-import type { BidStanding, Evidence, Inbox, Located, RankedBid } from './records.ts';
+import { byChainOrder, confirmations, readInbox, SETTLED_CONFIRMATIONS, termsOf } from './records.ts';
+import type { BidStanding, ChainMemo, Evidence, Inbox, Located, RankedBid } from './records.ts';
 import type { Record } from './memo.ts';
 
 /**
@@ -24,6 +24,8 @@ export type Fact = {
   from: Provenance;
   kind?: 'hash' | 'txid' | 'time';
   state?: 'match' | 'differ';
+  /** The value was compared with the sealed one, so the reader can be told "same" or "different". */
+  compared?: true;
 };
 
 export type CheckStatus = 'pass' | 'fail' | 'pending' | 'unknown' | 'note';
@@ -32,15 +34,17 @@ export type Check = {
   id: CheckId;
   title: string;
   status: CheckStatus;
+  /** Where the answer comes from. */
+  from: Provenance;
   summary: string;
   facts: Fact[];
 };
 
-export type DocumentResult = {
-  sealed: DocumentEntry;
-  provided: DocumentEntry | null;
-  status: 'match' | 'changed' | 'missing';
-};
+export type DocumentResult =
+  | { sealed: DocumentEntry; provided: DocumentEntry; status: 'match' | 'changed' }
+  | { sealed: DocumentEntry; provided: null; status: 'missing' }
+  /** A file at hand that is not part of the seal at all. */
+  | { sealed: null; provided: DocumentEntry; status: 'unsealed' };
 
 export type VerdictCode =
   | 'verified'
@@ -51,6 +55,7 @@ export type VerdictCode =
   | 'confirming'
   | 'missing'
   | 'wrong-key'
+  | 'unsealed-terms'
   | 'incomplete'
   | 'receipt-altered';
 
@@ -113,7 +118,7 @@ export const LIMITS_OF_PROOF = [
 ] as const;
 
 const SINGLE_RECORD_LIMIT =
-  'Only this record was opened. Whether the same party sealed other versions can be seen with the audit key of the round.';
+  'Only the records named in this receipt were opened. Whether the same party sealed other versions can be seen with the audit key of the round.';
 
 export const RECEIPT_PROBLEMS: { [K in ReceiptProblem]: string } = {
   unreadable: 'This file is not valid JSON.',
@@ -133,6 +138,10 @@ const ROUND_VERDICTS: { [K in VerdictCode]: [title: string, summary: string] } =
   confirming: ['Waiting for confirmations', 'The record is on its way into the chain. Check again in a few minutes.'],
   missing: ['No record on Zcash', 'The round has no record with this seal.'],
   'wrong-key': ['Signed by an unexpected key', 'The record was not signed by the key of this buyer.'],
+  'unsealed-terms': [
+    'Round terms not confirmed',
+    'No record shows that the buyer sealed the deadline and the requirements that this bid names.',
+  ],
   incomplete: ['Add the files', 'The seal was found. Add the original files to check their contents.'],
   'receipt-altered': ['Receipt does not match', 'The receipt was edited or damaged.'],
 };
@@ -152,32 +161,30 @@ export function verify(input: VerifyInput): Report {
   if (!checked.ok) return alteredReceipt(input, checked.problem);
 
   const { record, round } = checked;
-  const roundCommitment = record.kind === 'round' ? record.commitment : record.round;
-  const { deadline } = round.manifest;
-  const inbox = readInbox(evidence, { commitment: roundCommitment, deadline });
+  const terms = termsOf(round);
+  const inbox = readInbox(evidence, terms);
   const documents = compareDocuments(receipt.opening.manifest.documents, files);
 
-  const own: Located<Record> | null =
-    record.kind === 'round'
-      ? inbox.roundRecord
-      : (inbox.bids.get(record.key)?.find((bid) => bid.memo === receipt.memo) ?? null);
   const history = record.kind === 'bid' ? (inbox.bids.get(record.key) ?? []) : [];
+  const own: Located<Record> | null =
+    record.kind === 'round' ? inbox.roundRecord : (history.find((bid) => bid.memo === receipt.memo) ?? null);
 
-  const integrity = integrityCheck(documents, files.length > 0);
+  const integrity = integrityCheck(documents, files.length > 0, own !== null);
   const inclusion = inclusionCheck(own, input, round.manifest.recordAddress);
-  const deadlineResult =
+  const deadline =
     record.kind === 'round'
-      ? roundDeadlineCheck(own, inbox, deadline)
-      : bidDeadlineCheck(own as RankedBid | null, history, deadline);
-  const identity = identityCheck(record, input.signer);
+      ? roundDeadlineCheck(own, inbox, terms.deadline)
+      : bidDeadlineCheck(own as RankedBid | null, history, inbox, terms.deadline);
+  const identity = identityCheck(record, own !== null, terms.buyerKey, input.signer);
 
   const code = decide({
     integrity,
     inclusion,
-    deadline: deadlineResult,
+    deadline,
     identity,
+    termsSealed: inbox.roundRecord !== null,
     superseded: own !== null && 'standing' in own && own.standing === 'superseded',
-    conflict: record.kind === 'round' && inbox.conflictingRounds.some((other) => other.record.key === record.key),
+    conflict: record.kind === 'round' && inbox.conflictingRounds.length > 0,
   });
   const [title, summary] = (record.kind === 'round' ? ROUND_VERDICTS : BID_VERDICTS)[code];
 
@@ -190,9 +197,9 @@ export function verify(input: VerifyInput): Report {
       round: round.manifest.title,
       buyer: round.manifest.buyer.name,
       supplier: receipt.kind === 'bid' ? receipt.opening.manifest.supplier.name : null,
-      deadline,
+      deadline: terms.deadline,
       commitment: record.commitment,
-      roundCommitment,
+      roundCommitment: terms.commitment,
       history:
         record.kind === 'bid'
           ? history.map((bid) => historyEntry(bid, bid.standing, bid.memo === receipt.memo))
@@ -200,7 +207,7 @@ export function verify(input: VerifyInput): Report {
             ? [historyEntry(own, 'sealed', true)]
             : [],
     },
-    checks: [integrity, inclusion, deadlineResult, identity],
+    checks: [integrity, inclusion, deadline, identity],
     documents,
     seals: { recorded: record.commitment, recomputed: sealOf(receipt, documents) },
     evidence: {
@@ -219,11 +226,14 @@ export function verify(input: VerifyInput): Report {
   };
 }
 
-/** Seals the same manifest again, with the fingerprints of the files at hand. */
-function sealOf({ opening }: Receipt, documents: DocumentResult[]): string | null {
-  const entries = documents.map(({ sealed, provided }) => provided && { ...sealed, size: provided.size, sha256: provided.sha256 });
-  if (entries.some((entry) => entry === null)) return null;
-  return commit({ manifest: { ...opening.manifest, documents: entries as DocumentEntry[] }, salt: opening.salt });
+/** Seals the same manifest again, with the files at hand. */
+function sealOf({ opening }: Receipt, results: DocumentResult[]): string | null {
+  const documents: DocumentEntry[] = [];
+  for (const { sealed, provided } of results) {
+    if (!provided) return null;
+    documents.push({ ...provided, name: sealed?.name ?? provided.name });
+  }
+  return commit({ manifest: { ...opening.manifest, documents }, salt: opening.salt });
 }
 
 function historyEntry(
@@ -239,62 +249,73 @@ function decide(results: {
   inclusion: Check;
   deadline: Check;
   identity: Check;
+  termsSealed: boolean;
   superseded: boolean;
   conflict: boolean;
 }): VerdictCode {
   if (results.integrity.status === 'fail') return 'changed';
   if (results.inclusion.status === 'fail') return 'missing';
   if (results.identity.status === 'fail') return 'wrong-key';
+  if (!results.termsSealed) return 'unsealed-terms';
   if (results.deadline.status === 'fail') return 'late';
   if (results.superseded) return 'superseded';
   if (results.conflict) return 'conflict';
-  if (results.inclusion.status === 'pending') return 'confirming';
+  if (results.inclusion.status === 'pending' || results.deadline.status === 'pending') return 'confirming';
   if (results.integrity.status !== 'pass') return 'incomplete';
   return 'verified';
 }
 
-/** Pairs each sealed document with a provided file, by contents first and by name second. */
-export function compareDocuments(
-  sealed: readonly DocumentEntry[],
-  provided: readonly DocumentEntry[],
-): DocumentResult[] {
+/**
+ * Pairs each sealed document with a file at hand, by contents first and by name second. Files that
+ * are left over were never sealed. They are reported, because a person may read them as part of the bid.
+ */
+export function compareDocuments(sealed: readonly DocumentEntry[], provided: readonly DocumentEntry[]): DocumentResult[] {
   const free = [...provided];
   const take = (matches: (file: DocumentEntry) => boolean): DocumentEntry | null => {
     const index = free.findIndex(matches);
     return index === -1 ? null : free.splice(index, 1)[0]!;
   };
-  const results = sealed.map((entry): DocumentResult => {
-    const exact =
-      take((file) => file.sha256 === entry.sha256 && file.name === entry.name) ??
-      take((file) => file.sha256 === entry.sha256);
-    return { sealed: entry, provided: exact, status: exact ? 'match' : 'missing' };
-  });
-  for (const result of results) {
-    if (result.provided) continue;
-    const sameName = take((file) => file.name === result.sealed.name);
-    if (sameName) Object.assign(result, { provided: sameName, status: 'changed' });
-  }
-  const unmatched = results.filter((result) => result.provided === null);
-  if (unmatched.length === 1 && free.length === 1) {
-    Object.assign(unmatched[0]!, { provided: free[0]!, status: 'changed' });
-  }
-  return results;
+  const exact = sealed.map(
+    (entry) =>
+      take((file) => file.sha256 === entry.sha256 && file.name === entry.name) ?? take((file) => file.sha256 === entry.sha256),
+  );
+  const changed = sealed.map((entry, index) => (exact[index] ? null : take((file) => file.name === entry.name)));
+  const open = sealed.filter((_, index) => !exact[index] && !changed[index]).length;
+  return [
+    ...sealed.map((entry, index): DocumentResult => {
+      const match = exact[index];
+      if (match) return { sealed: entry, provided: match, status: 'match' };
+      // A single file with another name can only be meant as the single document that is still open.
+      const other = changed[index] ?? (open === 1 && free.length === 1 ? free.splice(0, 1)[0]! : null);
+      return other ? { sealed: entry, provided: other, status: 'changed' } : { sealed: entry, provided: null, status: 'missing' };
+    }),
+    ...free.map((file): DocumentResult => ({ sealed: null, provided: file, status: 'unsealed' })),
+  ];
 }
 
-function integrityCheck(documents: DocumentResult[], anyFiles: boolean): Check {
-  const changed = documents.filter((entry) => entry.status === 'changed');
-  const missing = documents.filter((entry) => entry.status === 'missing');
-  const base = { id: 'integrity' as const, title: 'Document integrity' };
-  const facts = documents.flatMap((entry): Fact[] => {
-    const { sealed, provided } = entry;
+function integrityCheck(documents: DocumentResult[], anyFiles: boolean, recorded: boolean): Check {
+  const namesOf = (status: DocumentResult['status']) =>
+    documents.filter((entry) => entry.status === status).map((entry) => (entry.provided ?? entry.sealed)!.name);
+  const changed = namesOf('changed');
+  const unsealed = namesOf('unsealed');
+  const missing = namesOf('missing');
+  const base = { id: 'integrity' as const, title: 'Document integrity', from: 'device' as const };
+  const facts = documents.flatMap(({ sealed, provided }): Fact[] => {
     if (!provided) return [{ label: 'Sealed file', value: sealed.name, from: 'receipt' }];
+    if (!sealed) {
+      return [
+        { label: 'Not part of the seal', value: provided.name, from: 'device', state: 'differ' },
+        { label: 'Fingerprint of this file', value: provided.sha256, from: 'device', kind: 'hash', state: 'differ' },
+      ];
+    }
     const compare = (same: boolean): 'match' | 'differ' => (same ? 'match' : 'differ');
     return [
-      { label: 'File name', value: provided.name, from: 'device', state: compare(provided.name === sealed.name) },
+      { label: 'File name', value: provided.name, from: 'device', compared: true, state: compare(provided.name === sealed.name) },
       {
         label: 'File size',
         value: `${provided.size.toLocaleString('en-US')} bytes`,
         from: 'device',
+        compared: true,
         state: compare(provided.size === sealed.size),
       },
       { label: 'Sealed fingerprint', value: sealed.sha256, from: 'receipt', kind: 'hash' },
@@ -302,33 +323,32 @@ function integrityCheck(documents: DocumentResult[], anyFiles: boolean): Check {
         label: 'Fingerprint of this file',
         value: provided.sha256,
         from: 'device',
+        compared: true,
         kind: 'hash',
         state: compare(provided.sha256 === sealed.sha256),
       },
     ];
   });
-  if (changed.length > 0) {
-    const names = changed.map((entry) => entry.provided!.name).join(', ');
-    return { ...base, status: 'fail', summary: `Not the sealed contents: ${names}.`, facts };
+  if (changed.length + unsealed.length > 0) {
+    const problems = [
+      ...(changed.length > 0 ? [`Not the sealed contents: ${changed.join(', ')}.`] : []),
+      ...(unsealed.length > 0 ? [`Not part of the seal: ${unsealed.join(', ')}.`] : []),
+    ];
+    return { ...base, status: 'fail', summary: problems.join(' '), facts };
   }
   if (!anyFiles || missing.length > 0) {
-    const names = missing.map((entry) => entry.sealed.name).join(', ');
-    return { ...base, status: 'unknown', summary: `Not checked yet. Add ${names}.`, facts };
+    return { ...base, status: 'unknown', summary: `Not checked yet. Add ${missing.join(', ')}.`, facts };
   }
   const one = documents.length === 1;
-  return {
-    ...base,
-    status: 'pass',
-    summary: one
-      ? 'The file is byte for byte the one that was sealed.'
-      : `${documents.length === 2 ? 'Both' : `All ${documents.length}`} files are byte for byte the ones that were sealed.`,
-    facts,
-  };
+  const files = one ? 'The file is' : `${documents.length === 2 ? 'Both' : `All ${documents.length}`} files are`;
+  // Without a record on the chain only the receipt says what was sealed.
+  const origin = recorded ? (one ? 'that was sealed' : 'that were sealed') : 'named in the receipt';
+  return { ...base, status: 'pass', summary: `${files} byte for byte the ${one ? 'one' : 'ones'} ${origin}.`, facts };
 }
 
 function inclusionCheck(own: Located<Record> | null, input: VerifyInput, recordAddress: string): Check {
   const { evidence } = input;
-  const base = { id: 'inclusion' as const, title: 'Blockchain inclusion' };
+  const base = { id: 'inclusion' as const, title: 'Blockchain inclusion', from: 'zcash' as const };
   const checkedUpTo: Fact = {
     label: 'Chain read up to block',
     value: evidence.tipHeight.toLocaleString('en-US'),
@@ -349,7 +369,7 @@ function inclusionCheck(own: Located<Record> | null, input: VerifyInput, recordA
     { label: 'Confirmations', value: count.toLocaleString('en-US'), from: 'zcash' },
     checkedUpTo,
   ];
-  const delivery = deliveryFact(input, own.txid, recordAddress);
+  const delivery = deliveryFact(input, recordAddress);
   if (delivery) facts.push(delivery);
   if (delivery?.state === 'differ') {
     return { ...base, status: 'fail', summary: 'The delivery proof does not open this record.', facts };
@@ -365,13 +385,18 @@ function inclusionCheck(own: Located<Record> | null, input: VerifyInput, recordA
   return { ...base, status: 'pass', summary: `The seal is in block ${block} of Zcash testnet.`, facts };
 }
 
-/** Opens the disclosed output on this device: transaction ID, address and memo must all fit. */
-function deliveryFact(input: VerifyInput, txid: string, recordAddress: string): Fact | null {
-  const { receipt, transaction } = input;
+/**
+ * Opens the disclosed output on this device: transaction ID, address and memo must all fit. The
+ * proof may name a later copy of the record, because anybody can send a known memo once more.
+ */
+function deliveryFact({ receipt, transaction, evidence }: VerifyInput, recordAddress: string): Fact | null {
   if (!receipt.delivery || !transaction) return null;
   const label = 'Delivery proof';
   const differ = (value: string): Fact => ({ label, value, from: 'device', state: 'differ' });
-  if (receipt.delivery.txid !== txid) return differ('Names another transaction');
+  const { txid } = receipt.delivery;
+  if (!evidence.memos.some((copy) => copy.txid === txid && copy.memo === receipt.memo)) {
+    return differ('Names a transaction without this record');
+  }
   const opened = disclose(receipt.delivery, transaction, recordAddress);
   if (!opened.ok) return differ(opened.problem);
   if (opened.memo !== receipt.memo) return differ('The transaction carries another record');
@@ -395,40 +420,34 @@ function disclose(
     : { ok: false, problem: DISCLOSURE_PROBLEMS[result.reason] };
 }
 
+/** A transaction as everybody can download it, with its place on the chain. */
+export type PublicTransaction = { raw: Uint8Array; height: number | null; blockTime: number | null };
+
+/** The delivery proofs in a receipt: of its own record, and for a bid also of the round record. */
+export function proofsOf(receipt: Receipt): DeliveryProof[] {
+  const round = receipt.kind === 'bid' ? receipt.roundSeal?.delivery : null;
+  return [receipt.delivery, round].filter((proof) => proof !== null && proof !== undefined);
+}
+
 /**
- * Evidence about one record, without any viewing key: the delivery proof opens the output in a
- * public transaction, and the place of that transaction on the chain is public as well.
+ * Evidence without any viewing key: each delivery proof opens one output of a public transaction.
+ * `transactions` maps transaction IDs to what any source reports about them.
  */
-export function evidenceFromProof(
+export function evidenceFromProofs(
   receipt: Receipt,
-  transaction: Uint8Array,
-  place: { height: number | null; blockTime: number | null; tipHeight: number },
+  transactions: ReadonlyMap<string, PublicTransaction>,
+  tipHeight: number,
   now = new Date(),
 ): Evidence {
-  const { delivery } = receipt;
   const round = receipt.kind === 'round' ? receipt.opening.manifest : receipt.round.manifest;
-  const opened = delivery && disclose(delivery, transaction, round.recordAddress);
-  const memo = opened?.ok ? opened.memo : null;
-  return {
-    network: 'testnet',
-    source: 'live',
-    scope: 'record',
-    observedAt: now.toISOString(),
-    tipHeight: place.tipHeight,
-    memos:
-      delivery && memo
-        ? [
-            {
-              txid: delivery.txid,
-              outputIndex: delivery.actionIndex,
-              height: place.height,
-              transactionIndex: null,
-              blockTime: place.blockTime,
-              memo,
-            },
-          ]
-        : [],
-  };
+  const memos = proofsOf(receipt).flatMap((proof): ChainMemo[] => {
+    const transaction = transactions.get(proof.txid);
+    const opened = transaction && disclose(proof, transaction.raw, round.recordAddress);
+    if (!opened?.ok || opened.memo === null) return [];
+    const { height, blockTime } = transaction!;
+    return [{ txid: proof.txid, outputIndex: proof.actionIndex, height, transactionIndex: null, blockTime, memo: opened.memo }];
+  });
+  return { network: 'testnet', source: 'live', scope: 'record', observedAt: now.toISOString(), tipHeight, memos };
 }
 
 const DISCLOSURE_PROBLEMS: { [K in DisclosureFailure]: string } = {
@@ -444,20 +463,39 @@ const DISCLOSURE_PROBLEMS: { [K in DisclosureFailure]: string } = {
   'commitment-mismatch': 'The output does not match its commitment',
 };
 
-function bidDeadlineCheck(own: RankedBid | null, history: RankedBid[], deadline: number): Check {
-  const base = { id: 'deadline' as const, title: 'Deadline compliance' };
+const withoutBlockTime = (own: Located<Record> | null): Pick<Check, 'status' | 'summary'> =>
+  own
+    ? { status: 'pending', summary: 'The record is not in a block yet, so it has no time.' }
+    : { status: 'unknown', summary: 'There is no record, so there is no block time to compare.' };
+
+function bidDeadlineCheck(own: RankedBid | null, history: RankedBid[], inbox: Inbox, deadline: number): Check {
+  const base = { id: 'deadline' as const, title: 'Deadline compliance', from: 'zcash' as const };
+  const { roundRecord, conflictingRounds } = inbox;
   const deadlineFact: Fact = { label: 'Deadline', value: utcTime(deadline), from: 'receipt', kind: 'time' };
-  if (!own || own.blockTime === null) {
-    return { ...base, status: own ? 'pending' : 'unknown', summary: 'The block time is not known yet.', facts: [deadlineFact] };
+  if (!own || own.blockTime === null) return { ...base, ...withoutBlockTime(own), facts: [deadlineFact] };
+  const blockTime: Fact = { label: 'Block time', value: utcTime(own.blockTime), from: 'zcash', kind: 'time' };
+  if (!roundRecord) {
+    return {
+      ...base,
+      status: 'fail',
+      summary: 'Nothing shows that the buyer sealed the deadline in this receipt.',
+      facts: [blockTime, { ...deadlineFact, state: 'differ' }],
+    };
   }
   const margin = deadline - own.blockTime;
   const facts: Fact[] = [
-    { label: 'Block time', value: utcTime(own.blockTime), from: 'zcash', kind: 'time' },
+    blockTime,
     deadlineFact,
     { label: margin >= 0 ? 'Before the deadline' : 'After the deadline', value: duration(Math.abs(margin)), from: 'zcash' },
   ];
+  if (roundRecord.blockTime !== null) {
+    facts.push({ label: 'Deadline sealed by the buyer', value: utcTime(roundRecord.blockTime), from: 'zcash', kind: 'time' });
+  }
   if (history.length > 1) {
     facts.push({ label: 'Records from this supplier', value: String(history.length), from: 'zcash' });
+  }
+  if (conflictingRounds.length > 0) {
+    facts.push({ label: 'Other versions of the round', value: String(conflictingRounds.length), from: 'zcash', state: 'differ' });
   }
   const close = Math.abs(margin) <= CLOSE_CALL_SECONDS ? ' This is close: block times can be off by minutes.' : '';
   if (margin < 0) {
@@ -466,32 +504,33 @@ function bidDeadlineCheck(own: RankedBid | null, history: RankedBid[], deadline:
   if (own.standing === 'superseded') {
     return { ...base, status: 'note', summary: 'On time, but the supplier sealed a newer bid before the deadline.', facts };
   }
-  return { ...base, status: 'pass', summary: `Sealed ${duration(margin)} before the deadline.${close}`, facts };
+  const summary = `Sealed ${duration(margin)} before the deadline.${close}`;
+  return conflictingRounds.length > 0
+    ? { ...base, status: 'note', summary: `${summary} The buyer also sealed another version of the round.`, facts }
+    : { ...base, status: 'pass', summary, facts };
 }
 
 function roundDeadlineCheck(own: Located<Record> | null, inbox: Inbox, deadline: number): Check {
-  const base = { id: 'deadline' as const, title: 'Deadline compliance' };
+  const base = { id: 'deadline' as const, title: 'Deadline compliance', from: 'zcash' as const };
   const deadlineFact: Fact = { label: 'Deadline', value: utcTime(deadline), from: 'receipt', kind: 'time' };
-  if (!own || own.blockTime === null) {
-    return { ...base, status: own ? 'pending' : 'unknown', summary: 'The block time is not known yet.', facts: [deadlineFact] };
-  }
+  if (!own || own.blockTime === null) return { ...base, ...withoutBlockTime(own), facts: [deadlineFact] };
   const margin = deadline - own.blockTime;
-  const firstBid = [...inbox.bids.values()].flat().reduce<number | null>(
-    (first, bid) => (bid.blockTime !== null && (first === null || bid.blockTime < first) ? bid.blockTime : first),
-    null,
-  );
+  // The order of the chain decides. Times of neighbouring blocks may go backwards.
+  const [firstBid] = [...inbox.bids.values()].flat().sort(byChainOrder);
   const facts: Fact[] = [
     { label: 'Requirements sealed', value: utcTime(own.blockTime), from: 'zcash', kind: 'time' },
     deadlineFact,
   ];
-  if (firstBid !== null) facts.push({ label: 'First bid sealed', value: utcTime(firstBid), from: 'zcash', kind: 'time' });
+  if (firstBid?.blockTime) {
+    facts.push({ label: 'First bid sealed', value: utcTime(firstBid.blockTime), from: 'zcash', kind: 'time' });
+  }
   if (inbox.conflictingRounds.length > 0) {
     facts.push({ label: 'Other versions sealed', value: String(inbox.conflictingRounds.length), from: 'zcash' });
   }
   if (margin < 0) {
     return { ...base, status: 'fail', summary: `The requirements were sealed ${duration(-margin)} after the deadline.`, facts };
   }
-  const beforeBids = firstBid === null || own.blockTime <= firstBid;
+  const beforeBids = !firstBid || byChainOrder(own, firstBid) < 0;
   return {
     ...base,
     status: beforeBids ? 'pass' : 'note',
@@ -503,22 +542,31 @@ function roundDeadlineCheck(own: Located<Record> | null, inbox: Inbox, deadline:
 }
 
 /** A matching key never gets a plain pass, because nobody has verified who holds it. */
-function identityCheck(record: Record, signer: VerifyInput['signer']): Check {
-  const base = { id: 'identity' as const, title: 'Identity' };
+function identityCheck(record: Record, recorded: boolean, buyerKey: string, signer: VerifyInput['signer']): Check {
+  const base = { id: 'identity' as const, title: 'Identity', from: 'device' as const };
   const role = record.kind === 'round' ? 'buyer' : 'supplier';
   const facts: Fact[] = [
-    { label: 'Signing key', value: fingerprint(record.key), from: 'zcash' },
+    { label: 'Signing key', value: fingerprint(record.key), from: recorded ? 'zcash' : 'receipt' },
     { label: 'Signature', value: 'Valid', from: 'device', state: 'match' },
   ];
   const legal: Fact = { label: 'Legal identity', value: 'Not verified by Qalyp', from: 'server' };
-  if (signer === 'not-invited') {
-    facts.push({ label: 'Invitation', value: 'Never accepted with this key', from: 'server', state: 'differ' }, legal);
-    return { ...base, status: 'fail', summary: 'No invitation of this round was accepted with this key.', facts };
+  if (record.kind === 'bid' && record.key === buyerKey) {
+    facts.push({ label: 'Same key as the buyer', value: 'Yes', from: 'device', state: 'differ' }, legal);
+    return { ...base, status: 'fail', summary: 'This bid is signed with the key of the buyer, not of a supplier.', facts };
   }
-  if (signer === 'invited') {
+  if (signer === 'not-invited') {
+    const [label, value, summary] =
+      role === 'buyer'
+        ? ['Round', 'Opened with another key', 'This round was opened with another key.']
+        : ['Invitation', 'Never accepted with this key', 'No invitation of this round was accepted with this key.'];
+    facts.push({ label, value, from: 'server', state: 'differ' }, legal);
+    return { ...base, from: 'server', status: 'fail', summary, facts };
+  }
+  if (signer === 'invited' && role === 'supplier') {
     facts.push({ label: 'Invitation', value: 'Accepted with this key', from: 'server', state: 'match' }, legal);
     return {
       ...base,
+      from: 'server',
       status: 'note',
       summary: 'Signed by the key that accepted the invitation. Qalyp does not verify who holds it.',
       facts,
@@ -539,6 +587,7 @@ function alteredReceipt(input: VerifyInput, problem: ReceiptProblem): Report {
   const unknown = (id: CheckId, title: string): Check => ({
     id,
     title,
+    from: 'device',
     status: 'unknown',
     summary: 'Not evaluated, because the receipt cannot be trusted.',
     facts: [],
@@ -559,7 +608,7 @@ function alteredReceipt(input: VerifyInput, problem: ReceiptProblem): Report {
       history: [],
     },
     checks: [
-      { id: 'integrity', title: 'Document integrity', status: 'fail', summary: RECEIPT_PROBLEMS[problem], facts: [] },
+      { id: 'integrity', title: 'Document integrity', from: 'device', status: 'fail', summary: RECEIPT_PROBLEMS[problem], facts: [] },
       unknown('inclusion', 'Blockchain inclusion'),
       unknown('deadline', 'Deadline compliance'),
       unknown('identity', 'Identity'),

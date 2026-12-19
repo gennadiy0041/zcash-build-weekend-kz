@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
-import { checkFiles } from '../../client/files.ts';
+import { checkFiles, mergeFiles } from '../../client/files.ts';
 import type { LocalFile } from '../../client/files.ts';
 import { Supplier } from '../../client/supplier.ts';
 import type { InvitedRound } from '../../client/supplier.ts';
@@ -54,7 +54,7 @@ function Invitation({ secret }: { secret: string }) {
   const { api } = useSession();
   const [saved, setSaved] = useState<SavedInvitation>(() => invitations.open(secret));
   const supplier = useMemo(() => new Supplier(api, secret, saved.ownSecret), [api, secret, saved.ownSecret]);
-  const save = (change: Partial<SavedInvitation>) => setSaved(invitations.save(secret, change));
+  const save: Save = (change) => setSaved(invitations.save(secret, change));
 
   const opened = useQuery({ queryKey: ['invited', supplier.token], queryFn: () => supplier.open(), staleTime: Infinity });
   const live = useQuery({
@@ -174,10 +174,12 @@ function Requirements({ round, detail }: { round: InvitedRound; detail: Invitati
   );
 }
 
+type Save = (change: { name?: string; receipt?: BidReceipt }) => void;
+
 type Shared = {
   supplier: Supplier;
   saved: SavedInvitation;
-  save: (change: Partial<SavedInvitation>) => void;
+  save: Save;
   detail: InvitationDetail;
 };
 
@@ -310,7 +312,7 @@ function SealForm({
       checkFiles(files);
       const receipt = supplier.prepareBid({ name: name.trim(), files, round: round.opening });
       // The receipt is kept before anything is sent, so a lost connection cannot lose it.
-      save({ name: name.trim(), receipts: [...saved.receipts, receipt] });
+      save({ name: name.trim(), receipt });
       await supplier.sealBid(receipt, files, { method, automatic });
       await queries.invalidateQueries({ queryKey: ['invitation', supplier.token] });
       onDone();
@@ -330,12 +332,7 @@ function SealForm({
         <FileDrop
           title="Drop your proposal here."
           hint={`Any file type, up to ${LIMITS.packageBytes / 1024 / 1024} MB together`}
-          onFiles={(added) =>
-            setFiles((current) => {
-              const names = new Set(added.map((file) => file.entry.name));
-              return [...current.filter((file) => !names.has(file.entry.name)), ...added];
-            })
-          }
+          onFiles={(added) => setFiles((current) => mergeFiles(current, added))}
         />
         {files.length > 0 && <FileList files={files} onRemove={(file) => setFiles(files.filter((other) => other !== file))} />}
       </div>
@@ -406,6 +403,7 @@ function Version({
 }) {
   const complete: BidReceipt | null = receipt && {
     ...receipt,
+    roundSeal: { memo: detail.roundSeal.memo, delivery: detail.roundSeal.delivery },
     delivery: seal.delivery ?? receipt.delivery,
     auditKey: detail.auditKey ?? receipt.auditKey,
   };
@@ -420,7 +418,7 @@ function Version({
       <div className="version__body">
         <Seal value={seal.commitment} label="Seal of your bid" tone={standing === 'superseded' ? 'faded' : 'ink'} />
         <div>
-          <SealProgress seal={seal} />
+          <SealProgress seal={seal} phase={detail.phase} />
           {seal.blockTime && (
             <p className="fine">
               Block time {localTime(seal.blockTime)} {zoneOf(seal.blockTime)}
@@ -459,7 +457,7 @@ function ReceiptBox({ receipt, detail }: { receipt: BidReceipt; detail: Invitati
           {receipt.auditKey
             ? 'Complete. It now includes the audit key, so you can check every record of the round without Qalyp.'
             : receipt.delivery
-              ? 'It includes a delivery proof: anyone you show it to can see that this record reached the buyer’s address.'
+              ? 'It includes delivery proofs: anyone you show it to can see that your record reached the buyer’s address, and which deadline the buyer had sealed.'
               : 'Save it now. Save it again when the record is in a block, because the delivery proof is added then.'}
         </p>
         <p className="fine">
@@ -485,7 +483,11 @@ function OpenBid({ supplier, receipt }: { supplier: Supplier; receipt: BidReceip
       <p>
         Add the proposal exactly as you sealed it: {receipt.opening.manifest.documents.map((entry) => entry.name).join(', ')}.
       </p>
-      <FileDrop title="Drop the sealed files here." hint="Checked on this device first" onFiles={setFiles} />
+      <FileDrop
+        title="Drop the sealed files here."
+        hint="Checked on this device first"
+        onFiles={(added) => setFiles((current) => mergeFiles(current, added))}
+      />
       {files.length > 0 && <FileList files={files} onRemove={(file) => setFiles(files.filter((other) => other !== file))} />}
       {opening.problem && <Notice tone="fail" title={opening.problem} />}
       <div className="actions">

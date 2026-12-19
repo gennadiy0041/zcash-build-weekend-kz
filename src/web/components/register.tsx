@@ -24,6 +24,9 @@ export type RegisterRow = {
   fixed?: boolean;
 };
 
+/** The button that opens a row, so the focus can return to it. */
+export const rowButtonId = (id: string): string => `participant-${id}`;
+
 /** Timeline marks of one supplier, in the order in which the records arrived. */
 export const marksOf = (bids: readonly RankedBid[]): TimelineMark[] =>
   bids.flatMap((bid) =>
@@ -124,6 +127,7 @@ export function Register({
                   {open ? (
                     <button
                       type="button"
+                      id={rowButtonId(row.id)}
                       aria-expanded={row.id === selected}
                       onClick={(event) => {
                         event.stopPropagation();

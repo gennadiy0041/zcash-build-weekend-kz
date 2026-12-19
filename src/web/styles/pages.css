@@ -1923,7 +1923,7 @@
 }
 
 .register col:nth-child(1) {
-  width: calc(var(--edge) + 196px);
+  width: calc(var(--edge) + 212px);
 }
 
 .register col:nth-child(3) {

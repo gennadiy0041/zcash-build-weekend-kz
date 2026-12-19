@@ -24,7 +24,7 @@ export function useScale(times: (number | null)[], deadline: number): Scale {
     const latest = Math.max(...known, deadline);
     const perSecond = DEADLINE_AT / (deadline - start);
     // Late records are squeezed into the zone after the deadline when they are very late.
-    const lateSecond = Math.min(perSecond, (1 - DEADLINE_AT) * 0.8 / Math.max(latest - deadline, 1));
+    const lateSecond = Math.min(perSecond, ((1 - DEADLINE_AT) * 0.6) / Math.max(latest - deadline, 1));
     const position = (time: number) =>
       time <= deadline ? (time - start) * perSecond : DEADLINE_AT + 0.02 + (time - deadline) * lateSecond;
 

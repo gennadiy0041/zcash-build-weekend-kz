@@ -1,14 +1,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { checkFiles, mergeFiles } from '../../client/files.ts';
 import type { LocalFile } from '../../client/files.ts';
-import { checkFiles } from '../../client/files.ts';
 import { LIMITS } from '../../protocol/manifest.ts';
 import { duration, utcTime } from '../../protocol/verify.ts';
 import { Notice, Source, Spinner } from '../components/basics.tsx';
 import { Field, FileDrop, FileList, Option } from '../components/forms.tsx';
 import { RequirementsReview } from '../components/review.tsx';
-import { PayOrder, useOrder } from '../components/round-parts.tsx';
+import { PayOrder, useOrder, useOrders } from '../components/round-parts.tsx';
 import { coins, dollars, localTime, zoneOf } from '../lib/format.ts';
 import { messageOf, useNow, useTask, useTitle } from '../lib/hooks.ts';
 import { buyerName } from '../lib/storage.ts';
@@ -45,7 +45,7 @@ export function NewRoundPage() {
   const [files, setFiles] = useState<LocalFile[]>([]);
   const [deadlineText, setDeadlineText] = useState(() => toInput(Math.floor(Date.now() / 1000) + 7 * 24 * 60 * MINUTE));
   const [chosenMethod, setMethod] = useState<'relay' | 'wallet' | null>(null);
-  const [orderId, setOrderId] = useState<string | null>(null);
+  const [createdOrder, setCreatedOrder] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const sealing = useTask();
 
@@ -55,6 +55,8 @@ export function NewRoundPage() {
     enabled: buyer !== null,
   });
   const needsPayment = allowance.data?.freeRounds === 0;
+  const unused = useOrders('round').find((candidate) => candidate.status !== 'used');
+  const orderId = needsPayment ? (createdOrder ?? unused?.id ?? null) : null;
   const order = useOrder(orderId);
   const paid = order.data?.status === 'paid';
 
@@ -83,10 +85,9 @@ export function NewRoundPage() {
         deadline,
         files,
         method,
-        orderId: needsPayment ? orderId : null,
+        orderId,
       });
-      await queries.invalidateQueries({ queryKey: ['rounds'] });
-      await queries.invalidateQueries({ queryKey: ['allowance'] });
+      for (const key of ['rounds', 'allowance', 'orders']) await queries.invalidateQueries({ queryKey: [key] });
       await navigate(`/rounds/${id}`);
     });
   };
@@ -137,7 +138,7 @@ export function NewRoundPage() {
               <FileDrop
                 title="Drop the documents here."
                 hint={`Any file type, up to ${LIMITS.packageBytes / 1024 / 1024} MB together. They are encrypted before upload.`}
-                onFiles={(added) => setFiles((current) => merge(current, added))}
+                onFiles={(added) => setFiles((current) => mergeFiles(current, added))}
               />
               {files.length > 0 && (
                 <FileList files={files} onRemove={(file) => setFiles(files.filter((other) => other !== file))} />
@@ -206,7 +207,7 @@ export function NewRoundPage() {
             </fieldset>
           </section>
 
-          {needsPayment && <RoundPayment orderId={orderId} onOrder={setOrderId} />}
+          {needsPayment && <RoundPayment orderId={orderId} onOrder={setCreatedOrder} />}
 
           {sealing.problem && <Notice tone="fail" title={sealing.problem} />}
           {submitted && !valid && <Notice tone="fail" title="Some fields above still need your attention." />}
@@ -237,12 +238,6 @@ function filesProblem(files: LocalFile[]): string | null {
     return messageOf(error);
   }
 }
-
-/** A file with the same name replaces the earlier one. */
-const merge = (current: LocalFile[], added: LocalFile[]): LocalFile[] => {
-  const names = new Set(added.map((file) => file.entry.name));
-  return [...current.filter((file) => !names.has(file.entry.name)), ...added];
-};
 
 function DeadlineHint({ deadline, lead }: { deadline: number; lead: number }) {
   return (
@@ -288,6 +283,7 @@ function RoundPayment({ orderId, onOrder }: { orderId: string | null; onOrder: (
 
 /** The complete list of what is sent, and to whom. */
 function Departures() {
+  const assistant = useStatus().data?.assistant.available;
   return (
     <aside className="departures">
       <h2>What leaves this device</h2>
@@ -301,14 +297,27 @@ function Departures() {
         </div>
         <div>
           <dt>To the Qalyp server</dt>
-          <dd>Your documents, encrypted with a key that only this browser and your invitation links contain.</dd>
           <dd>
-            <Source from="server">Stored, but not readable</Source>
+            Title, names, documents and the salt of the seal, all encrypted. Only this browser and your invitation links have
+            the key.
+          </dd>
+          <dd>Readable for us are the deadline, file sizes, times and your network address.</dd>
+          <dd>
+            <Source from="server">Stored for the round</Source>
           </dd>
         </div>
+        {assistant && (
+          <div>
+            <dt>To Overpay and an AI provider</dt>
+            <dd>Nothing, unless you buy a review. Then only the text that you paste and approve.</dd>
+            <dd>
+              <Source from="server">Readable for them</Source>
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Nowhere</dt>
-          <dd>The key of this workspace and the random salt behind the seal.</dd>
+          <dd>The key of this workspace. It opens your rounds and the proposals that suppliers send.</dd>
           <dd>
             <Source from="device">Stays on this device</Source>
           </dd>

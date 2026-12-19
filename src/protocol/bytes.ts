@@ -9,6 +9,15 @@ export const fromUtf8 = (bytes: Uint8Array): string => decoder.decode(bytes);
 export const toBase64url = (bytes: Uint8Array): string => base64urlnopad.encode(bytes);
 export const fromBase64url = (text: string): Uint8Array => base64urlnopad.decode(text);
 
+/** Whether a text is the one correct form of exactly `length` bytes. Anybody can write a record, so check. */
+export function isBase64url(text: string, length: number): boolean {
+  try {
+    return fromBase64url(text).length === length;
+  } catch {
+    return false;
+  }
+}
+
 export const toHex = (bytes: Uint8Array): string => hex.encode(bytes);
 
 export function randomBytes(length: number): Uint8Array<ArrayBuffer> {

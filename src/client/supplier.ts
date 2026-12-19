@@ -107,7 +107,7 @@ export class Supplier {
     return this.#api.sealBid(this.token, { memo: receipt.memo, ...options });
   }
 
-  /** Opens a bid after the round has closed. Refuses files that differ from the sealed ones. */
+  /** Opens a bid after the round has closed. Accepts exactly the sealed files and nothing more. */
   async openBid(receipt: BidReceipt, files: readonly LocalFile[]): Promise<void> {
     const results = compareDocuments(
       receipt.opening.manifest.documents,
@@ -115,6 +115,7 @@ export class Supplier {
     );
     const wrong = results.find((result) => result.status !== 'match');
     if (wrong?.status === 'missing') throw new FileProblem(`Add ${wrong.sealed.name}, as you sealed it.`);
+    if (wrong?.status === 'unsealed') throw new FileProblem(`${wrong.provided.name} is not part of your sealed bid. Remove it.`);
     if (wrong) throw new FileProblem(`${wrong.sealed.name} is not the file you sealed. The buyer would see that it was changed.`);
     await this.#deliver(receipt, files);
   }

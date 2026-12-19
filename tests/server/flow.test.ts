@@ -387,24 +387,58 @@ describe('relay', () => {
     expect((await supplier.detail()).seals[0]).toMatchObject({ progress: 'recorded', confirmations: 1 });
   });
 
-  it('tries again after a network error and reports a lasting one', async () => {
+  it('keeps trying after a network error, with longer and longer pauses', async () => {
     const payer = server.payer as FakePayer;
-    const id = await openRound();
-    const supplier = await join_(id);
+    const supplier = await join_(await openRound(180));
+    payer.broken = new Error('connection lost');
+    await bid(supplier);
+    for (let minute = 0; minute < 40; minute += 1) {
+      await server.tick();
+      chain.pass(60);
+    }
+    expect((await supplier.detail()).seals[0]).toMatchObject({ progress: 'queued', problem: expect.stringContaining('keep trying') });
+    // Nobody has to wait for the relay: the same record can be paid from any wallet.
+    expect((await supplier.detail()).seals[0]!.payment!.uri).toMatch(/^zcash:utest1/);
+    payer.broken = null;
+    chain.pass(300);
+    await settle();
+    expect((await supplier.detail()).seals[0]).toMatchObject({ progress: 'recorded', problem: null, payment: null });
+  });
+
+  it('gives up when the deadline has passed', async () => {
+    const payer = server.payer as FakePayer;
+    const supplier = await join_(await openRound(30));
     payer.broken = new Error('connection lost');
     await bid(supplier);
     await server.tick();
+    chain.pass(31 * 60);
     payer.broken = null;
-    await settle();
-    expect((await supplier.detail()).seals[0]!.progress).toBe('recorded');
+    await server.tick();
+    expect(payer.sent).toBe(1);
+    expect((await supplier.detail()).seals[0]).toMatchObject({ progress: 'failed', problem: expect.stringContaining('deadline') });
+  });
 
-    payer.broken = new Error('connection lost');
-    await bid(supplier, 'Total price: $14,000.');
-    for (let attempt = 0; attempt < 5; attempt += 1) await server.tick();
-    expect((await supplier.detail()).seals[1]).toMatchObject({
-      progress: 'failed',
-      problem: 'The network did not accept the transaction.',
-    });
+  it('watches a round again when the network failed at the moment of sealing', async () => {
+    const reader = chain.reader;
+    let failures = 1;
+    chain.reader = () => {
+      const inner = reader.call(chain);
+      const watch: typeof inner.watch = async (account) => {
+        if (account.key.startsWith('round:') && failures > 0) {
+          failures -= 1;
+          throw new Error('connection lost');
+        }
+        return inner.watch(account);
+      };
+      return { ...inner, watch };
+    };
+    server.stop();
+    server = await startServer({ chain });
+    buyer = new Buyer(server.api, testSecret(1), ORIGIN);
+    const id = await openRound();
+    await settle();
+    expect(failures).toBe(0);
+    expect((await buyer.round(id)).seal.progress).toBe('recorded');
   });
 
   it('continues an interrupted record after a restart without a second verdict', async () => {

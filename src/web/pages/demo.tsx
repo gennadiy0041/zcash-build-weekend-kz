@@ -1,15 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { Api } from '../../client/api.ts';
 import { readFile } from '../../client/files.ts';
 import type { LocalFile } from '../../client/files.ts';
 import { Supplier } from '../../client/supplier.ts';
 import { verifyOnline } from '../../client/verifier.ts';
-import { commit } from '../../protocol/commitment.ts';
 import { newSecret } from '../../protocol/keys.ts';
 import type { Receipt } from '../../protocol/receipt.ts';
-import { readInbox } from '../../protocol/records.ts';
+import { readInbox, termsOf } from '../../protocol/records.ts';
 import type { Inbox } from '../../protocol/records.ts';
 import type { DemoRound } from '../../shared/api.ts';
 import { CopyField, Notice, Source, Spinner } from '../components/basics.tsx';
@@ -50,10 +49,7 @@ export function DemoPage() {
 
 function Demonstration({ demo }: { demo: DemoRound }) {
   const { manifest } = demo.round.receipt.opening;
-  const inbox = useMemo(
-    () => readInbox(demo.evidence, { commitment: commit(demo.round.receipt.opening), deadline: manifest.deadline }),
-    [demo, manifest.deadline],
-  );
+  const inbox = useMemo(() => readInbox(demo.evidence, termsOf(demo.round.receipt.opening)), [demo]);
   return (
     <>
       <div className="page page--wide">
@@ -179,6 +175,12 @@ function Trial({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
   const [chosen, setChosen] = useState('price');
   const [own, setOwn] = useState<LocalFile[]>([]);
   const trick = tricks.find(({ id }) => id === chosen) ?? tricks[0]!;
+  const result = useRef<HTMLDivElement>(null);
+  const choose = (id: string) => {
+    setChosen(id);
+    // On a narrow screen the result is below the list, where nobody would see it change.
+    if (result.current && result.current.getBoundingClientRect().top > window.innerHeight - 160) result.current.scrollIntoView();
+  };
 
   const { data, error } = useQuery({
     queryKey: ['trial', trick.id, demo.evidence.source, own.map((file) => file.entry.sha256)],
@@ -197,13 +199,13 @@ function Trial({ demo, inbox }: { demo: DemoRound; inbox: Inbox }) {
         <legend className="visually-hidden">What to try</legend>
         {tricks.map(({ id, title, text }) => (
           <label key={id} className="option">
-            <input type="radio" name="trick" checked={id === trick.id} onChange={() => setChosen(id)} />
+            <input type="radio" name="trick" checked={id === trick.id} onChange={() => choose(id)} />
             <strong>{title}</strong>
             <span>{text}</span>
           </label>
         ))}
       </fieldset>
-      <div className="trial__result" aria-live="polite" aria-busy={!data && !error}>
+      <div ref={result} className="trial__result" aria-live="polite" aria-busy={!data && !error}>
         {trick.files === null && (
           <FileDrop title="Drop a file here." hint="It stays on this device" multiple={false} onFiles={setOwn} />
         )}
@@ -236,7 +238,6 @@ function Copies({ trick, files }: { trick: Trick; files: LocalFile[] }) {
             <th scope="col">File</th>
             <th scope="col">Size</th>
             {wording && <th scope="col">{wording.label}</th>}
-            {path && <td />}
           </tr>
         </thead>
         <tbody>
@@ -245,23 +246,22 @@ function Copies({ trick, files }: { trick: Trick; files: LocalFile[] }) {
             <td>{sealed.name}</td>
             <td>{fileSize(sealed.size)}</td>
             {wording && <td className="mono">{wording.sealed}</td>}
-            {path && <td />}
           </tr>
           <tr>
             <th scope="row">This copy</th>
             <td>{file.name}</td>
             <td>{fileSize(file.size)}</td>
             {wording && <td className={`mono ${wording.here === wording.sealed ? '' : 'is-fail'}`}>{wording.here}</td>}
-            {path && (
-              <td>
-                <a href={`/samples/${path}`} target="_blank" rel="noreferrer">
-                  Open the PDF
-                </a>
-              </td>
-            )}
           </tr>
         </tbody>
       </table>
+      {path && (
+        <p className="fine">
+          <a href={`/samples/${path}`} target="_blank" rel="noreferrer">
+            Open this copy as a PDF
+          </a>
+        </p>
+      )}
     </>
   );
 }

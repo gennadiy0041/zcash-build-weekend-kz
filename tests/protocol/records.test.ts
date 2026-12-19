@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { confirmations, readInbox } from '../../src/protocol/records.ts';
+import { confirmations, readInbox, termsOf } from '../../src/protocol/records.ts';
 import { DEADLINE, evidence, makeBid, makeRound, onChain, REQUIREMENTS_CHANGED } from '../support/fixtures.ts';
 
 const round = await makeRound();
-const reference = { commitment: round.commitment, deadline: DEADLINE };
+const reference = termsOf(round.opening);
 const first = await makeBid(round, { salt: 20 });
 const second = await makeBid(round, { salt: 21 });
 const key = first.signing.publicKey;

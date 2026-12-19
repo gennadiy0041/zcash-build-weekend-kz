@@ -38,7 +38,7 @@ const payer = keystore.hasWallet('relay')
   ? await SpendingWallet.open(light, await keystore.readWallet('relay'))
   : null;
 const relay = new Relay({ payer, dailyRecords: config.relayDailyRecords, store, monitor, log });
-const rounds = new Rounds({ store, monitor, relay, reader, registry, billing });
+const rounds = new Rounds({ store, monitor, relay, reader, registry, billing, log });
 const assistant = config.overpay ? new OverpayAssistant(config.overpay) : assistantOff;
 const reviews = new Reviews({ store, assistant, log });
 
