@@ -6,7 +6,7 @@ import { loadConfig } from '../server/config.ts';
 import { Keystore } from '../server/keystore.ts';
 
 /** Accounts derived in advance. Each round uses one, so each round has its own viewing key. */
-const ROUND_ACCOUNTS = 64;
+const ROUND_ACCOUNTS = 128;
 const BILLING_ACCOUNT = 0;
 
 const config = loadConfig();
