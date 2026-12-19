@@ -63,7 +63,7 @@ Nobody has to let us send a record. A party can choose "I send it from my own wa
 zcash-devtool wallet -w <wallet> pay -i <identity> --payment-uri "zcash:utest19nza…?amount=0.0001&memo=UVAxLlIu…"
 ```
 
-The wallet printed the memo in clear, so a sender can see what is being recorded. The result is transaction [`ed3c9ca1adf198a7a1ac42f994c9b096c41ccd3496f3482626df25414dc756e4`](https://testnet.zecblock.com/tx/ed3c9ca1adf198a7a1ac42f994c9b096c41ccd3496f3482626df25414dc756e4) in block 4,763,331. Its receipt verifies like any other one:
+The wallet printed the memo in clear, so a sender can see what is being recorded. The result is transaction [`ed3c9ca1adf198a7a1ac42f994c9b096c41ccd3496f3482626df25414dc756e4`](https://testnet.zecblock.com/tx/ed3c9ca1adf198a7a1ac42f994c9b096c41ccd3496f3482626df25414dc756e4) in block 4,763,331. Its receipt verifies like any other one. Expected: **SEALED ON TIME** and not VERIFIED, because this receipt has a delivery proof and no audit key, so other versions would stay unseen:
 
 ```bash
 npm run verify -- demo/other-wallet/round-receipt.json demo/documents/original/requirements.pdf
