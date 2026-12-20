@@ -15,7 +15,7 @@ export const REVIEW_TEXT = { min: 200, max: 24_000 } as const;
 /** Includes what the model spends on thinking, which was half of the output in our measurements. */
 const MAX_OUTPUT_TOKENS = 9_000;
 const TIMEOUT_MS = 150_000;
-/** Every attempt can cost real money, also one whose answer cannot be used. */
+/** An attempt can cost real money, also when its answer cannot be used. Refused calls do not count. */
 const ATTEMPTS_PER_DAY = 3;
 
 const shorten = (value: string, length: number) => (value.length > length ? `${value.slice(0, length - 1)}…` : value);
@@ -121,6 +121,17 @@ const UNREADABLE = {
   message: 'The AI answer could not be used. You can try again at no cost.',
 };
 
+/** No provider took the task. Nothing was charged, so nobody loses an attempt. */
+export class Refused extends Problem {
+  constructor() {
+    super(
+      502,
+      'assistant-unavailable',
+      'The AI provider is not available right now. Nothing was charged and your payment stays valid, so try again later.',
+    );
+  }
+}
+
 const unfinished = () =>
   new Problem(502, 'assistant-failed', 'The AI service did not finish. You can try again at no cost.');
 
@@ -147,7 +158,7 @@ export class OverpayAssistant implements Assistant {
       const answer = await this.#ask(model, text);
       if (answer) return answer;
     }
-    throw unfinished();
+    throw new Refused();
   }
 
   /** `null` when the provider refused the order, which costs nothing. */
@@ -355,6 +366,10 @@ export class Reviews {
       this.#log.info('Review finished');
     } catch (error) {
       this.#store.releaseOrder(orderId, error instanceof WastedCall ? error.costCents : 0);
+      if (error instanceof Refused) {
+        this.#limit.giveBack(orderId);
+        this.#budget.giveBack('all');
+      }
       const problem = error instanceof Problem ? error.message : 'The review failed. You can try again at no cost.';
       this.#attempts.set(orderId, { status: 'failed', problem });
       this.#log.warn('Review failed', error);

@@ -33,4 +33,9 @@ export class RateLimiter {
     this.#counts.set(key, count);
     return count <= this.#limit;
   }
+
+  /** Takes back one allowed request that had no consequences. */
+  giveBack(key: string): void {
+    this.#counts.set(key, Math.max(0, (this.#counts.get(key) ?? 0) - 1));
+  }
 }

@@ -55,6 +55,8 @@ These $0.0861 contain a lesson. The first attempt was cut off at our limit of 4,
 
 The fourth call has a story too. That night the provider of Claude Sonnet refused every longer request ("upstream unavailable"). Nothing was charged, the payment of the customer stayed valid, and the page offered another attempt. Since then the server asks a second model by itself when the first one is not available (`OVERPAY_FALLBACK_MODEL`).
 
+The next morning we bought a review on our public server with a wallet that contains no code of ours ([transaction](https://testnet.zecblock.com/tx/23a6adbd7acf23521476c6840a2a6432331418bb827f87600ed590427e2a21a9)). The website saw the payment after about a minute. The answer did not come: for some hours Overpay's providers refused every model, except for very short requests. Nothing was charged, and the payment stayed valid. The test also showed a mistake of ours. Refused calls had used up the three attempts that a customer has in a day. Now they do not count, and the page says what happened.
+
 | | List price | On testnet |
 | --- | --- | --- |
 | Price of a review | $2.00 | $0.20 (a tenth, because test coins are scarce) |

@@ -1,7 +1,7 @@
 import { FakeOverpay, fixture } from '@overpay/sdk/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Buyer } from '../../src/client/buyer.ts';
-import { normaliseWeights, OverpayAssistant, Reviews, WastedCall } from '../../src/server/assistant.ts';
+import { normaliseWeights, OverpayAssistant, Refused, Reviews, WastedCall } from '../../src/server/assistant.ts';
 import { silentLogger } from '../../src/server/logger.ts';
 import { Problem } from '../../src/server/problem.ts';
 import type { ReviewResponse } from '../../src/shared/api.ts';
@@ -101,7 +101,7 @@ describe('Overpay inference', () => {
     const refused = { fulfillment_status: 'rejected', captured_cents: 0, delivered_content: null };
     deliver({}, refused);
     const failure = assistant('test/second').review(TEXT);
-    await expect(failure).rejects.toMatchObject({ code: 'assistant-failed' });
+    await expect(failure).rejects.toMatchObject({ code: 'assistant-unavailable' });
     const orders = overpay.requests.filter(({ method, path }) => method === 'POST' && path === '/api/v1/orders');
     expect(orders.map((order) => JSON.parse(order.json().buyer_note).model)).toEqual(['test/model', 'test/second']);
   });
@@ -235,6 +235,18 @@ describe('paid reviews', () => {
     }
     await expect(server.api.startReview(token, id, TEXT)).rejects.toMatchObject({ code: 'too-many-attempts' });
     expect((await server.api.order(token, id)).status).toBe('paid');
+  });
+
+  it('does not count attempts that the provider refused, because they cost nothing', async () => {
+    const id = await paidOrder();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      answers.push(() => Promise.reject(new Refused()));
+      await server.api.startReview(token, id, TEXT);
+      expect(await finished(id)).toMatchObject({ status: 'failed', costCents: 0 });
+    }
+    answers.push(async () => ({ review: sampleReview, costCents: 1, model: 'm' }));
+    await server.api.startReview(token, id, TEXT);
+    expect((await finished(id)).status).toBe('done');
   });
 
   it('sells no more reviews than the server may buy in a day', async () => {
